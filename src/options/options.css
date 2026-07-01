@@ -406,19 +406,54 @@ code {
 
 .save-status.visible { opacity: 1; }
 
-/* ── Dark mode ─────────────────────────────────── */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface: #181825;
-    --card: #1e1e2e;
-    --border: #313244;
-    --text: #cdd6f4;
-    --text2: #a6adc8;
-    --text3: #585b70;
-  }
-
-  .input-row input { color: var(--text); }
-  .site-card { background: #2a1f3d; }
-  .site-card.inactive { background: #1e1e2e; }
-  .about-grid span:nth-child(odd) { color: var(--text2); }
+/* ── Theme options ──────────────────────────────── */
+.theme-options {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
 }
+
+.theme-option {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 10px;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+  background: var(--surface);
+  text-align: center;
+}
+
+.theme-option input { display: none; }
+
+.theme-option:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+
+.theme-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ── Dark mode ─────────────────────────────────── */
+[data-theme="dark"] {
+  --surface: #000000;
+  --card: #111111;
+  --border: #333333;
+  --text: #ffffff;
+  --text2: #cccccc;
+  --text3: #888888;
+}
+
+[data-theme="dark"] .input-row input { color: var(--text); }
+[data-theme="dark"] .site-card { background: #1a1a1a; }
+[data-theme="dark"] .site-card.inactive { background: #000000; }
+[data-theme="dark"] .about-grid span:nth-child(odd) { color: var(--text2); }
+[data-theme="dark"] .btn-danger { background: #330000; color: #ff4444; }
+[data-theme="dark"] .btn-danger:hover { background: #440000; }

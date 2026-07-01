@@ -273,35 +273,33 @@
 }
 
 /* ── Dark mode ───────────────────────────────── */
-@media (prefers-color-scheme: dark) {
-  .mdit-card {
-    background: #1a1825;
-    border-color: #2e2b3e;
-    color: #e2dff5;
-    box-shadow:
-      0 4px 6px rgba(0,0,0,0.2),
-      0 12px 40px rgba(20,10,50,0.5);
-  }
+#mditdown-root.mdit-dark .mdit-card {
+  background: #000000;
+  border-color: #333333;
+  color: #ffffff;
+  box-shadow:
+    0 4px 6px rgba(0,0,0,0.4),
+    0 12px 40px rgba(0,0,0,0.6);
+}
 
-  .mdit-prompt p    { color: #c4bfe0; }
-  .mdit-meta        { color: #5a5570; }
-  .mdit-loading     { color: #9d94c0; }
-  .mdit-spinner     { border-color: #2e2b3e; border-top-color: #7c3aed; }
+#mditdown-root.mdit-dark .mdit-prompt p    { color: #ffffff; }
+#mditdown-root.mdit-dark .mdit-meta        { color: #888888; }
+#mditdown-root.mdit-dark .mdit-loading     { color: #cccccc; }
+#mditdown-root.mdit-dark .mdit-spinner     { border-color: #333333; border-top-color: #7c3aed; }
 
-  .mdit-preview {
-    background: #201e2e;
-    border-color: #2e2b3e;
-    color: #9d94c0;
-  }
+#mditdown-root.mdit-dark .mdit-preview {
+  background: #111111;
+  border-color: #333333;
+  color: #cccccc;
+}
 
-  .mdit-secondary {
-    background: #2a2640;
-    color: #c4bfe0;
-    border-color: #3d3860;
-  }
+#mditdown-root.mdit-dark .mdit-secondary {
+  background: #222222;
+  color: #ffffff;
+  border-color: #444444;
+}
 
-  .mdit-secondary:hover {
-    background: #342f50;
-    border-color: #5b4fa0;
-  }
+#mditdown-root.mdit-dark .mdit-secondary:hover {
+  background: #333333;
+  border-color: #666666;
 }

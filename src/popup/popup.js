@@ -33,9 +33,40 @@ async function sendMessageWithRetry(message, maxAttempts = 3) {
   throw lastError;
 }
 
+// ── Theme ──────────────────────────────────────────────────────────────────
+
+function resolveTheme(themeSetting) {
+  if (themeSetting === 'light') return 'light';
+  if (themeSetting === 'dark') return 'dark';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(themeSetting) {
+  const resolved = resolveTheme(themeSetting);
+  document.documentElement.dataset.theme = resolved;
+}
+
+function setupThemeListener() {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    // Fetch latest settings every time — the popup may be open a while
+    sendMessageWithRetry({ type: 'GET_SETTINGS' }).then(s => {
+      applyTheme(s.theme || 'system');
+    }).catch(() => {});
+  });
+}
+
 // ── Init ──────────────────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Fetch settings and apply theme before rendering
+  try {
+    const settings = await sendMessageWithRetry({ type: 'GET_SETTINGS' });
+    applyTheme(settings.theme || 'system');
+    setupThemeListener();
+  } catch {
+    applyTheme('system');
+  }
+
   setupDropZone();
   setupFileInput();
   renderHistory();

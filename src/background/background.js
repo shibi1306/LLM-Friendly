@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = {
   autoConvert: false,
   customSites: [],
   historyLimit: 50,
+  theme: 'system',
 };
 
 // ── Keepalive — prevent premature idle termination ─────────────────────

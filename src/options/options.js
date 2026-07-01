@@ -41,8 +41,34 @@ const SITES = [
 
 let settings = {};
 
+// ── Theme ──────────────────────────────────────────────────────────────────
+
+function resolveTheme(themeSetting) {
+  if (themeSetting === 'light') return 'light';
+  if (themeSetting === 'dark') return 'dark';
+  // 'system' — follow OS preference
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(themeSetting) {
+  const resolved = resolveTheme(themeSetting);
+  document.documentElement.dataset.theme = resolved;
+}
+
+function setupThemeListener() {
+  // Listen for OS theme changes and re-apply if set to 'system'
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    const themeSetting = settings.theme || 'system';
+    applyTheme(themeSetting);
+  });
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   settings = await sendMessageWithRetry({ type: 'GET_SETTINGS' });
+
+  // Apply theme early to prevent flash
+  applyTheme(settings.theme || 'system');
+  setupThemeListener();
 
   renderSiteGrid();
   renderCustomSites();
@@ -64,6 +90,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   const historyLimitValue = document.getElementById('historyLimitValue');
   historyLimitSlider.addEventListener('input', () => {
     historyLimitValue.textContent = historyLimitSlider.value;
+  });
+
+  // Theme radio buttons
+  document.querySelectorAll('input[name="theme"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+      if (radio.checked) {
+        applyTheme(radio.value);
+      }
+    });
   });
 });
 
@@ -93,6 +128,10 @@ function loadUI() {
   const historyLimit = settings.historyLimit ?? 50;
   document.getElementById('historyLimit').value = historyLimit;
   document.getElementById('historyLimitValue').textContent = historyLimit;
+  // Theme radio buttons
+  const theme = settings.theme || 'system';
+  const radio = document.querySelector(`input[name="theme"][value="${theme}"]`);
+  if (radio) radio.checked = true;
 }
 
 async function loadHistoryCount() {
@@ -111,13 +150,16 @@ async function save() {
     enabledSites[chk.dataset.site] = chk.checked;
   });
 
+  const theme = document.querySelector('input[name="theme"]:checked')?.value || 'system';
+
   const newSettings = {
     ...settings,
     outputSubfolder: subfolder,
     autoConvert,
     enabledSites,
     customSites: settings.customSites || [],
-    historyLimit
+    historyLimit,
+    theme
   };
 
   await sendMessageWithRetry({ type: 'SAVE_SETTINGS', settings: newSettings });

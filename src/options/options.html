@@ -18,6 +18,26 @@
 
     <main class="page-main">
 
+      <!-- Theme -->
+      <section class="card">
+        <h2>Theme</h2>
+        <p class="desc">Choose how the extension looks. System follows your device setting.</p>
+        <div class="theme-options" id="themeOptions">
+          <label class="theme-option" data-theme-value="light">
+            <input type="radio" name="theme" value="light">
+            <span class="theme-label">Light</span>
+          </label>
+          <label class="theme-option" data-theme-value="dark">
+            <input type="radio" name="theme" value="dark">
+            <span class="theme-label">Dark</span>
+          </label>
+          <label class="theme-option" data-theme-value="system">
+            <input type="radio" name="theme" value="system">
+            <span class="theme-label">System</span>
+          </label>
+        </div>
+      </section>
+
       <!-- Save location -->
       <section class="card">
         <h2>📁 Save Location</h2>
@@ -40,7 +60,7 @@
         <div class="site-grid" id="siteGrid">
           <!-- Rendered by JS -->
         </div>
-        
+
         <div class="custom-sites-section">
           <h3>Custom Websites</h3>
           <p class="desc-small">Add any website where you want the conversion prompt to appear.</p>

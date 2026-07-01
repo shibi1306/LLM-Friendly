@@ -377,22 +377,21 @@ body {
 }
 
 /* ── Dark mode ────────────────────────────────── */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface: #1a1825;
-    --surface2: #201e2e;
-    --border: #2e2b3e;
-    --text: #e2dff5;
-    --text2: #a09bbd;
-    --text3: #5a5570;
-  }
-
-  .drop-zone:hover,
-  .drop-zone.drag-over { background: #261e40; box-shadow: 0 0 0 4px rgba(124,58,237,0.12); }
-
-  .btn-secondary { background: #2e2b3e; color: var(--text); }
-  .btn-secondary:hover { background: #3a3550; border-color: rgba(124,58,237,0.3); }
-
-  .text-btn:hover { background: rgba(224,49,49,0.12); }
-  .del-btn:hover { background: rgba(224,49,49,0.12); }
+[data-theme="dark"] {
+  --surface: #000000;
+  --surface2: #0a0a0a;
+  --border: #333333;
+  --text: #ffffff;
+  --text2: #cccccc;
+  --text3: #888888;
 }
+
+[data-theme="dark"] .drop-zone:hover,
+[data-theme="dark"] .drop-zone.drag-over { background: #261e40; box-shadow: 0 0 0 4px rgba(124,58,237,0.12); }
+
+[data-theme="dark"] .btn-secondary { background: #222222; color: var(--text); }
+[data-theme="dark"] .btn-secondary:hover { background: #333333; border-color: rgba(124,58,237,0.3); }
+
+[data-theme="dark"] .text-btn:hover { background: rgba(224,49,49,0.2); }
+[data-theme="dark"] .del-btn:hover { background: rgba(224,49,49,0.2); }
+[data-theme="dark"] .hist-item:hover { background: #0a0a0a; }

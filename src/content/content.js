@@ -26,6 +26,7 @@ let convertedContent = null;
 let convertedFileName = null;
 let currentSiteEnabled = true;
 let autoConvertEnabled = false;
+let currentTheme = 'system';
 let mutationObserver = null;
 let dragListenerAdded = false;
 
@@ -45,6 +46,9 @@ async function init() {
   const settings = await getSettings();
   console.log('[LLM Friendly] Settings:', settings);
 
+  // Save theme setting
+  currentTheme = settings.theme || 'system';
+
   // Check if current site is enabled
   currentSiteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
@@ -57,6 +61,7 @@ async function init() {
   watchFileInputs();
   setupDragDetection();
   setupPasteDetection();
+  setupThemeChangeListener();
 
   // Listen for settings changes via storage (no tabs permission needed)
   browser.storage.onChanged.addListener((changes, area) => {
@@ -72,6 +77,12 @@ async function init() {
 async function handleSettingsUpdate(settings) {
   const siteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
+
+  // Update theme
+  if (settings.theme && settings.theme !== currentTheme) {
+    currentTheme = settings.theme;
+    applyThemeToOverlay();
+  }
 
   if (!siteEnabled) {
     // Disable extension on this tab
@@ -97,6 +108,27 @@ function cleanup() {
 
   // Clear attached inputs tracking (listeners remain but will be blocked by checks)
   // We can't remove listeners from WeakSet items, but the checks will prevent action
+}
+
+// ── Theme ──────────────────────────────────────────────────────────────
+
+function resolveThemeDark(themeSetting) {
+  if (themeSetting === 'dark') return true;
+  if (themeSetting === 'light') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function applyThemeToOverlay() {
+  const root = document.getElementById('mditdown-root');
+  if (!root) return;
+  const isDark = resolveThemeDark(currentTheme);
+  root.classList.toggle('mdit-dark', isDark);
+}
+
+function setupThemeChangeListener() {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    applyThemeToOverlay();
+  });
 }
 
 async function isSiteEnabled(settings) {
@@ -453,6 +485,8 @@ function buildOverlay(file) {
 
   const card = el.querySelector('.mdit-card');
 
+  // Apply theme to the newly created overlay
+  applyThemeToOverlay();
 
   // Skip button — allow the original paste through, then remove overlay
   el.querySelector('.mdit-skip').onclick = () => {
