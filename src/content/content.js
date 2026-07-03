@@ -335,6 +335,7 @@ function showPrompt(file, anchor) {
   removeOverlay();
   const el = buildOverlay(file);
   document.body.appendChild(el);
+  applyThemeToOverlay();
 
   // Use fixed positioning so no overflow:hidden ancestor can clip us
   el.style.cssText = 'position:fixed!important;display:block!important;';
@@ -395,6 +396,7 @@ function showPromptFixed(file) {
   removeOverlay();
   const el = buildOverlay(file);
   document.body.appendChild(el);
+  applyThemeToOverlay();
 
   // Use fixed positioning so no overflow:hidden ancestor can clip us
   el.style.cssText = 'position:fixed!important;display:block!important;';
@@ -487,9 +489,6 @@ function buildOverlay(file) {
 
   const card = el.querySelector('.mdit-card');
 
-  // Apply theme to the newly created overlay
-  applyThemeToOverlay();
-
   // Skip button — allow the original paste through, then remove overlay
   el.querySelector('.mdit-skip').onclick = () => {
     allowOriginalPaste();
@@ -535,6 +534,7 @@ function startConversion(file) {
   removeOverlay();
   const el = buildOverlay(file);
   document.body.appendChild(el);
+  applyThemeToOverlay();
   el.style.cssText = 'position:fixed!important;display:block!important;';
 
   const margin = 16;

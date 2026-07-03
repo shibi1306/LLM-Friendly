@@ -370,8 +370,14 @@
 #mditdown-root.mdit-dark .mdit-preview {
   background: #111111;
   border-color: #333333;
-  color: #cccccc;
+  color: #dddddd;
 }
+
+#mditdown-root.mdit-dark .mdit-success-row { color: #34d399; }
+
+#mditdown-root.mdit-dark .mdit-stats { color: #888888; }
+
+#mditdown-root.mdit-dark .mdit-error { color: #fb7185; }
 
 #mditdown-root.mdit-dark .mdit-secondary {
   background: #222222;
@@ -382,4 +388,8 @@
 #mditdown-root.mdit-dark .mdit-secondary:hover {
   background: #333333;
   border-color: #666666;
+}
+
+#mditdown-root.mdit-dark .mdit-close:hover {
+  background: rgba(255,255,255,0.15);
 }
