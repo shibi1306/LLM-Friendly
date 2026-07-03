@@ -469,9 +469,7 @@ function buildOverlay(file) {
           <span>✅ Converted!</span>
           <span class="mdit-stats" id="mdit-stats"></span>
         </div>
-        <div class="mdit-zip-selector mdit-hidden" id="mdit-zip-selector">
-          <select id="mdit-zip-fselect" class="mdit-zip-select"></select>
-        </div>
+        <div class="mdit-zip-list mdit-hidden" id="mdit-zip-list"></div>
         <pre class="mdit-preview" id="mdit-preview"></pre>
         <div class="mdit-actions mdit-result-actions">
           <button class="mdit-btn mdit-primary mdit-copy">📋 Copy</button>
@@ -584,37 +582,14 @@ async function runConversion(file, card) {
         `📦 ${result.subFiles.length} files (${successCount} converted) · ` +
         `${result.wordCount.toLocaleString()} words`;
 
-      // Populate zip file selector
-      const selector = card.querySelector('#mdit-zip-selector');
-      const select = card.querySelector('#mdit-zip-fselect');
-      select.innerHTML = '';
-      result.subFiles.forEach((sf, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        const status = sf.success ? '' : ' ⚠️ error';
-        opt.textContent = `${sf.fileName}${status}`;
-        select.appendChild(opt);
-      });
-
-      // Show the zip selector
-      show(selector, 'block');
+      // Build a clickable file list
+      buildZipFileList(result, card);
+      show(card.querySelector('#mdit-zip-list'), 'block');
 
       // Show preview for the first file
       const preview = (firstValid?.markdown || '').substring(0, 400);
       card.querySelector('#mdit-preview').textContent =
         preview + ((firstValid?.markdown || '').length > 400 ? '…' : '');
-
-      // Handle sub-file selection changes
-      select.onchange = () => {
-        const idx = parseInt(select.value, 10);
-        const sf = currentZipResult.subFiles[idx];
-        if (!sf) return;
-        convertedContent = sf.markdown;
-        convertedFileName = sf.fileName;
-        const prev = sf.markdown.substring(0, 400);
-        card.querySelector('#mdit-preview').textContent =
-          prev + (sf.markdown.length > 400 ? '…' : '');
-      };
 
       // Save archive to history
       try {
@@ -644,9 +619,9 @@ async function runConversion(file, card) {
       convertedContent = md;
       convertedFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
 
-      // Hide zip selector if visible
-      const selector = card.querySelector('#mdit-zip-selector');
-      if (selector) hide(selector);
+      // Hide zip list if visible
+      const list = card.querySelector('#mdit-zip-list');
+      if (list) hide(list);
 
       hide(card.querySelector('.mdit-loading'));
       show(card.querySelector('.mdit-result'), 'block');
@@ -682,6 +657,45 @@ async function runConversion(file, card) {
     show(errEl, 'flex');
     errEl.querySelector('.mdit-err-msg').textContent = `❌ ${err.message || 'Conversion failed'}`;
   }
+}
+
+/**
+ * Build a clickable list view of zip sub-files inside the overlay.
+ */
+function buildZipFileList(result, card) {
+  const container = card.querySelector('#mdit-zip-list');
+  container.innerHTML = '';
+
+  result.subFiles.forEach((sf, i) => {
+    const item = document.createElement('div');
+    item.className = 'mdit-zip-item';
+    item.dataset.idx = i;
+    item.innerHTML = `
+      <span class="mdit-zip-fname">📄 ${esc(sf.fileName)}</span>
+      <span class="mdit-zip-wc">${sf.wordCount?.toLocaleString() ?? '?'} words</span>
+    `;
+
+    item.addEventListener('click', () => {
+      // Update converted content
+      convertedContent = sf.markdown;
+      convertedFileName = sf.fileName;
+
+      // Update preview
+      const prev = sf.markdown.substring(0, 400);
+      card.querySelector('#mdit-preview').textContent =
+        prev + (sf.markdown.length > 400 ? '…' : '');
+
+      // Highlight active row
+      container.querySelectorAll('.mdit-zip-item').forEach(el => el.classList.remove('active'));
+      item.classList.add('active');
+    });
+
+    container.appendChild(item);
+  });
+
+  // Highlight the first item by default
+  const first = container.querySelector('.mdit-zip-item');
+  if (first) first.classList.add('active');
 }
 
 function doCopy(card) {

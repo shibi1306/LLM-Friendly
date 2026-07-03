@@ -169,38 +169,78 @@
   scrollbar-width: thin;
   scrollbar-color: #e4e0f0 transparent;
 }
-/* -- Zip sub-file selector -- */
-#mditdown-root .mdit-zip-selector {
+/* -- Zip sub-file list -- */
+#mditdown-root .mdit-zip-list {
   margin-bottom: 8px;
-}
-
-#mditdown-root .mdit-zip-select {
-  width: 100%;
-  padding: 6px 8px;
   border: 1px solid #e4e0f0;
   border-radius: 8px;
-  font-size: 11.5px;
-  background: #ffffff;
-  color: #0f0d1a;
+  overflow: hidden;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+#mditdown-root .mdit-zip-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
   cursor: pointer;
-  outline: none;
-  font-family: inherit;
+  font-size: 11px;
+  border-bottom: 1px solid #e4e0f0;
+  transition: background 0.12s;
+  color: #0f0d1a;
 }
 
-#mditdown-root .mdit-zip-select:focus {
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 2px rgba(124,58,237,0.15);
+#mditdown-root .mdit-zip-item:last-child {
+  border-bottom: none;
 }
 
-#mditdown-root.mdit-dark .mdit-zip-select {
-  background: #111111;
+#mditdown-root .mdit-zip-item:hover {
+  background: #f8f6ff;
+}
+
+#mditdown-root .mdit-zip-item.active {
+  background: #f0ebff;
+  font-weight: 600;
+}
+
+#mditdown-root .mdit-zip-item.active .mdit-zip-fname {
+  color: #7c3aed;
+}
+
+#mditdown-root .mdit-zip-fname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#mditdown-root .mdit-zip-wc {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #a09bbd;
+  margin-left: 8px;
+}
+
+#mditdown-root.mdit-dark .mdit-zip-list {
+  border-color: #333333;
+}
+
+#mditdown-root.mdit-dark .mdit-zip-item {
   border-color: #333333;
   color: #ffffff;
 }
 
-#mditdown-root.mdit-dark .mdit-zip-select:focus {
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 2px rgba(124,58,237,0.2);
+#mditdown-root.mdit-dark .mdit-zip-item:hover {
+  background: #1a1a1a;
+}
+
+#mditdown-root.mdit-dark .mdit-zip-item.active {
+  background: #261e40;
+}
+
+#mditdown-root.mdit-dark .mdit-zip-item.active .mdit-zip-fname {
+  color: #a78bfa;
 }
 
 /* -- Error -- */

@@ -86,11 +86,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('qCopyBtn').onclick = () => copyMd();
   document.getElementById('qSaveBtn').onclick = () => saveMd();
   document.getElementById('qInsertBtn').onclick = () => insertMd();
-
-  // Zip sub-file selector — update current state when user picks a file
-  document.getElementById('zipFileSelect').onchange = () => {
-    selectZipSubFile();
-  };
 });
 
 // ── Drop zone ────────────────────────────────────────────────────────
@@ -133,8 +128,8 @@ async function handleFile(file) {
   currentFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
   currentZipResult = null;
 
-  // Hide zip file selector until we know this is a zip result
-  document.getElementById('zipFileSelector').style.display = 'none';
+  // Hide zip file list until we know this is a zip result
+  document.getElementById('zipFileList').style.display = 'none';
 
   document.getElementById('dropZone').style.display = 'none';
   document.getElementById('convResult').style.display = 'none';
@@ -155,21 +150,12 @@ async function handleFile(file) {
       document.getElementById('resultFile').textContent =
         `📦 ${result.subFiles.length} files extracted`;
 
-      // Populate the file selector dropdown
-      const select = document.getElementById('zipFileSelect');
-      select.innerHTML = '';
-      result.subFiles.forEach((sf, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        const status = sf.success ? '' : ' ⚠️';
-        const words = sf.wordCount?.toLocaleString() ?? '?';
-        opt.textContent = `${sf.fileName}${status} (${words} words)`;
-        select.appendChild(opt);
-      });
-      document.getElementById('zipFileSelector').style.display = 'block';
+      // Build a clickable file list
+      buildZipFileList(result);
+      document.getElementById('zipFileList').style.display = 'block';
 
       // Select the first sub-file by default
-      selectZipSubFile();
+      selectZipSubFile(0);
 
       // Save archive to history
       sendMessageWithRetry({
@@ -215,16 +201,35 @@ async function handleFile(file) {
   }
 }
 
-// ── Zip sub-file selection ──────────────────────────────────────────
+// ── Zip sub-file list ─────────────────────────────────────────────
 
 /**
- * Update currentMd/currentFileName to reflect the currently selected
- * sub-file in a zip archive result.
+ * Build a clickable list view of zip sub-files.
  */
-function selectZipSubFile() {
+function buildZipFileList(result) {
+  const container = document.getElementById('zipFileList');
+  container.innerHTML = '';
+
+  result.subFiles.forEach((sf, i) => {
+    const item = document.createElement('div');
+    item.className = 'zip-file-item';
+    item.dataset.idx = i;
+    item.innerHTML = `
+      <span class="zip-file-name">📄 ${esc(sf.fileName)}</span>
+      <span class="zip-file-words">${sf.wordCount?.toLocaleString() ?? '?'} words</span>
+    `;
+
+    item.addEventListener('click', () => selectZipSubFile(i, item));
+    container.appendChild(item);
+  });
+}
+
+/**
+ * Select a zip sub-file by index, highlight the row, and update
+ * currentMd/currentFileName for the action buttons.
+ */
+function selectZipSubFile(idx, item) {
   if (!currentZipResult) return;
-  const select = document.getElementById('zipFileSelect');
-  const idx = parseInt(select.value, 10);
   const subFile = currentZipResult.subFiles[idx];
   if (!subFile) return;
 
@@ -232,6 +237,17 @@ function selectZipSubFile() {
   currentFileName = subFile.fileName;
   document.getElementById('resultFile').textContent =
     `📄 ${subFile.fileName}`;
+
+  // Highlight the active row
+  const container = document.getElementById('zipFileList');
+  container.querySelectorAll('.zip-file-item').forEach(el => el.classList.remove('active'));
+  if (item) {
+    item.classList.add('active');
+  } else {
+    // Called without a specific item element (e.g. initial selection) — find by index
+    const target = container.querySelector(`.zip-file-item[data-idx="${idx}"]`);
+    if (target) target.classList.add('active');
+  }
 }
 
 // ── Quick action buttons ──────────────────────────────────────────────
