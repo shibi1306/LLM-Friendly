@@ -5,12 +5,13 @@ import { convertHTML } from './html.js';
 import { convertPPTX } from './pptx.js';
 import { convertText } from './text.js';
 import { convertImage } from './image.js';
+import { convertZip } from './zip.js';
 
 const SUPPORTED_EXTENSIONS = [
   'pdf', 'docx', 'doc', 'xlsx', 'xls', 'csv',
   'pptx', 'ppt', 'html', 'htm', 'txt',
   'json', 'png', 'jpg', 'jpeg', 'gif',
-  'webp', 'bmp',
+  'webp', 'bmp', 'zip',
 ];
 
 export function isSupported(filename) {
@@ -49,6 +50,8 @@ export async function convertFile(file) {
     case 'webp':
     case 'bmp':
       return convertImage(file);
+    case 'zip':
+      return convertZip(file);
     default:
       return convertText(file);
   }
@@ -69,4 +72,11 @@ export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Check whether a conversion result is a zip-archive multi-file result.
+ */
+export function isZipArchive(result) {
+  return result && typeof result === 'object' && result._type === 'zip-archive';
 }

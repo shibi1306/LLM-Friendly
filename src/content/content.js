@@ -1,5 +1,5 @@
 import '../polyfill.js';
-import { convertFile, isSupported, formatBytes } from '../converters/index.js';
+import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
 import './content.css';
 
 // Chat input selectors per site
@@ -24,6 +24,7 @@ const SITE_INPUT_SELECTORS = {
 const attachedInputs = new WeakSet();
 let convertedContent = null;
 let convertedFileName = null;
+let currentZipResult = null;
 let currentSiteEnabled = true;
 let autoConvertEnabled = false;
 let currentTheme = 'system';
@@ -468,10 +469,13 @@ function buildOverlay(file) {
           <span>✅ Converted!</span>
           <span class="mdit-stats" id="mdit-stats"></span>
         </div>
+        <div class="mdit-zip-selector mdit-hidden" id="mdit-zip-selector">
+          <select id="mdit-zip-fselect" class="mdit-zip-select"></select>
+        </div>
         <pre class="mdit-preview" id="mdit-preview"></pre>
         <div class="mdit-actions mdit-result-actions">
           <button class="mdit-btn mdit-primary mdit-copy">📋 Copy</button>
-          <button class="mdit-btn mdit-secondary mdit-insert">✏️ Insert</button>
+          <button class="mdit-btn mdit-secondary mdit-insert">📎 Insert</button>
           <button class="mdit-btn mdit-secondary mdit-save">💾 Save .md</button>
         </div>
       </div>
@@ -556,33 +560,115 @@ function startConversion(file) {
 async function runConversion(file, card) {
   hide(card.querySelector('.mdit-prompt'));
   show(card.querySelector('.mdit-loading'), 'flex');
+  currentZipResult = null;
 
   try {
-    const md = await convertFile(file);
-    convertedContent = md;
-    convertedFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+    const result = await convertFile(file);
 
-    hide(card.querySelector('.mdit-loading'));
-    show(card.querySelector('.mdit-result'), 'block');
+    if (isZipArchive(result)) {
+      // ── Zip archive result: show sub-file selector ──
+      currentZipResult = result;
+      const successCount = result.subFiles.filter(f => f.success !== false).length;
 
-    const words = md.trim().split(/\s+/).length;
-    card.querySelector('#mdit-stats').textContent =
-      `${words.toLocaleString()} words · ${md.length.toLocaleString()} chars`;
+      // Set initial content to the first successful sub-file
+      const firstValid = result.subFiles.find(f => f.success !== false) || result.subFiles[0];
+      convertedContent = firstValid?.markdown || result.markdown;
+      convertedFileName = firstValid?.fileName ||
+        file.name.replace(/\.zip$/i, '') + '.md';
 
-    const preview = md.substring(0, 400) + (md.length > 400 ? '…' : '');
-    card.querySelector('#mdit-preview').textContent = preview;
+      hide(card.querySelector('.mdit-loading'));
+      show(card.querySelector('.mdit-result'), 'block');
 
-    try {
-      await sendMessageWithRetry({
-        type: 'SAVE_CONVERTED',
-        fileName: file.name.replace(/\.[^.]+$/, '') + '.md',
-        sourceFileName: file.name,
-        markdown: md,
-        sourceUrl: location.href,
+      // Stats: archive-level summary
+      card.querySelector('#mdit-stats').textContent =
+        `📦 ${result.subFiles.length} files (${successCount} converted) · ` +
+        `${result.wordCount.toLocaleString()} words`;
+
+      // Populate zip file selector
+      const selector = card.querySelector('#mdit-zip-selector');
+      const select = card.querySelector('#mdit-zip-fselect');
+      select.innerHTML = '';
+      result.subFiles.forEach((sf, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        const status = sf.success ? '' : ' ⚠️ error';
+        opt.textContent = `${sf.fileName}${status}`;
+        select.appendChild(opt);
       });
-    } catch (err) {
-      console.error('[LLM Friendly] Failed to save to history:', err);
-      // Non-critical - don't show error to user
+
+      // Show the zip selector
+      show(selector, 'block');
+
+      // Show preview for the first file
+      const preview = (firstValid?.markdown || '').substring(0, 400);
+      card.querySelector('#mdit-preview').textContent =
+        preview + ((firstValid?.markdown || '').length > 400 ? '…' : '');
+
+      // Handle sub-file selection changes
+      select.onchange = () => {
+        const idx = parseInt(select.value, 10);
+        const sf = currentZipResult.subFiles[idx];
+        if (!sf) return;
+        convertedContent = sf.markdown;
+        convertedFileName = sf.fileName;
+        const prev = sf.markdown.substring(0, 400);
+        card.querySelector('#mdit-preview').textContent =
+          prev + (sf.markdown.length > 400 ? '…' : '');
+      };
+
+      // Save archive to history
+      try {
+        await sendMessageWithRetry({
+          type: 'SAVE_CONVERTED',
+          fileName: file.name.replace(/\.zip$/i, '') + '.md',
+          sourceFileName: file.name,
+          markdown: result.markdown,
+          sourceUrl: location.href,
+          isArchive: true,
+          subFiles: result.subFiles.map(sf => ({
+            fileName: sf.fileName,
+            originalName: sf.originalName,
+            markdown: sf.markdown,
+            wordCount: sf.wordCount,
+            charCount: sf.charCount,
+            success: sf.success,
+            error: sf.error,
+          })),
+        });
+      } catch (err) {
+        console.error('[LLM Friendly] Failed to save zip archive to history:', err);
+      }
+    } else {
+      // ── Single-file result ──
+      const md = result;
+      convertedContent = md;
+      convertedFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+
+      // Hide zip selector if visible
+      const selector = card.querySelector('#mdit-zip-selector');
+      if (selector) hide(selector);
+
+      hide(card.querySelector('.mdit-loading'));
+      show(card.querySelector('.mdit-result'), 'block');
+
+      const words = md.trim().split(/\s+/).length;
+      card.querySelector('#mdit-stats').textContent =
+        `${words.toLocaleString()} words · ${md.length.toLocaleString()} chars`;
+
+      const preview = md.substring(0, 400) + (md.length > 400 ? '…' : '');
+      card.querySelector('#mdit-preview').textContent = preview;
+
+      try {
+        await sendMessageWithRetry({
+          type: 'SAVE_CONVERTED',
+          fileName: file.name.replace(/\.[^.]+$/, '') + '.md',
+          sourceFileName: file.name,
+          markdown: md,
+          sourceUrl: location.href,
+        });
+      } catch (err) {
+        console.error('[LLM Friendly] Failed to save to history:', err);
+      }
     }
 
     // Auto-hide overlay after 10 seconds
@@ -672,13 +758,13 @@ function doInsert(card) {
   if (!ok) {
     fallbackToClipboard(card);
   } else {
-    flashBtn(card.querySelector('.mdit-insert'), '✅ Attached!', '✏️ Insert');
+    flashBtn(card.querySelector('.mdit-insert'), '✅ Attached!', '📎 Insert');
   }
 }
 
 function fallbackToClipboard(card) {
   navigator.clipboard.writeText(convertedContent).then(() => {
-    flashBtn(card.querySelector('.mdit-insert'), '📋 Copied!', '✏️ Insert');
+    flashBtn(card.querySelector('.mdit-insert'), '📋 Copied!', '📎 Insert');
   });
 }
 
@@ -736,6 +822,7 @@ function removeOverlay() {
   }
   convertedContent = null;
   convertedFileName = null;
+  currentZipResult = null;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────

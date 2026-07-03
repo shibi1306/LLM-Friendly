@@ -1,9 +1,10 @@
 import '../polyfill.js';
-import { convertFile, isSupported, formatBytes } from '../converters/index.js';
+import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
 import './popup.css';
 
 let currentMd = null;
 let currentFileName = null;
+let currentZipResult = null;
 
 // ── Retry helper ────────────────────────────────────────────────────────
 
@@ -85,6 +86,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('qCopyBtn').onclick = () => copyMd();
   document.getElementById('qSaveBtn').onclick = () => saveMd();
   document.getElementById('qInsertBtn').onclick = () => insertMd();
+
+  // Zip sub-file selector — update current state when user picks a file
+  document.getElementById('zipFileSelect').onchange = () => {
+    selectZipSubFile();
+  };
 });
 
 // ── Drop zone ────────────────────────────────────────────────────────
@@ -125,6 +131,10 @@ async function handleFile(file) {
 
   currentMd = null;
   currentFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+  currentZipResult = null;
+
+  // Hide zip file selector until we know this is a zip result
+  document.getElementById('zipFileSelector').style.display = 'none';
 
   document.getElementById('dropZone').style.display = 'none';
   document.getElementById('convResult').style.display = 'none';
@@ -132,21 +142,70 @@ async function handleFile(file) {
   document.getElementById('convFileName').textContent = `Converting ${file.name}…`;
 
   try {
-    const md = await convertFile(file);
-    currentMd = md;
+    const result = await convertFile(file);
 
-    document.getElementById('convProgress').style.display = 'none';
-    document.getElementById('convResult').style.display = 'block';
-    document.getElementById('resultFile').textContent = currentFileName;
+    if (isZipArchive(result)) {
+      // ── Zip archive with multiple sub-files ──
+      currentZipResult = result;
+      currentMd = result.markdown;
+      currentFileName = result.archiveName.replace(/\.zip$/i, '') + '.md';
 
-    // Save to history (best-effort)
-    sendMessageWithRetry({
-      type: 'SAVE_CONVERTED',
-      fileName: currentFileName,
-      sourceFileName: file.name,
-      markdown: md,
-      sourceUrl: 'popup',
-    }).then(() => renderHistory()).catch(() => {});
+      document.getElementById('convProgress').style.display = 'none';
+      document.getElementById('convResult').style.display = 'block';
+      document.getElementById('resultFile').textContent =
+        `📦 ${result.subFiles.length} files extracted`;
+
+      // Populate the file selector dropdown
+      const select = document.getElementById('zipFileSelect');
+      select.innerHTML = '';
+      result.subFiles.forEach((sf, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        const status = sf.success ? '' : ' ⚠️';
+        const words = sf.wordCount?.toLocaleString() ?? '?';
+        opt.textContent = `${sf.fileName}${status} (${words} words)`;
+        select.appendChild(opt);
+      });
+      document.getElementById('zipFileSelector').style.display = 'block';
+
+      // Select the first sub-file by default
+      selectZipSubFile();
+
+      // Save archive to history
+      sendMessageWithRetry({
+        type: 'SAVE_CONVERTED',
+        fileName: currentFileName,
+        sourceFileName: file.name,
+        markdown: result.markdown,
+        sourceUrl: 'popup',
+        isArchive: true,
+        subFiles: result.subFiles.map(sf => ({
+          fileName: sf.fileName,
+          originalName: sf.originalName,
+          markdown: sf.markdown,
+          wordCount: sf.wordCount,
+          charCount: sf.charCount,
+          success: sf.success,
+          error: sf.error,
+        })),
+      }).then(() => renderHistory()).catch(() => {});
+    } else {
+      // ── Single-file result ──
+      currentMd = result;
+
+      document.getElementById('convProgress').style.display = 'none';
+      document.getElementById('convResult').style.display = 'block';
+      document.getElementById('resultFile').textContent = currentFileName;
+
+      // Save to history (best-effort)
+      sendMessageWithRetry({
+        type: 'SAVE_CONVERTED',
+        fileName: currentFileName,
+        sourceFileName: file.name,
+        markdown: result,
+        sourceUrl: 'popup',
+      }).then(() => renderHistory()).catch(() => {});
+    }
 
     renderHistory();
   } catch (err) {
@@ -154,6 +213,25 @@ async function handleFile(file) {
     document.getElementById('dropZone').style.display = 'block';
     alert(`Conversion failed: ${err.message}`);
   }
+}
+
+// ── Zip sub-file selection ──────────────────────────────────────────
+
+/**
+ * Update currentMd/currentFileName to reflect the currently selected
+ * sub-file in a zip archive result.
+ */
+function selectZipSubFile() {
+  if (!currentZipResult) return;
+  const select = document.getElementById('zipFileSelect');
+  const idx = parseInt(select.value, 10);
+  const subFile = currentZipResult.subFiles[idx];
+  if (!subFile) return;
+
+  currentMd = subFile.markdown;
+  currentFileName = subFile.fileName;
+  document.getElementById('resultFile').textContent =
+    `📄 ${subFile.fileName}`;
 }
 
 // ── Quick action buttons ──────────────────────────────────────────────
@@ -188,15 +266,15 @@ async function insertMd() {
     if (tab?.id) {
       await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: currentMd, fileName: currentFileName });
     }
-    flash('qInsertBtn', '✅ Sent!', '✏️ Insert');
+    flash('qInsertBtn', '✅ Sent!', '📎 Insert');
   } catch (err) {
     // Content script may not be loaded on the current tab
     // Fall back to clipboard
     try {
       await navigator.clipboard.writeText(currentMd);
-      flash('qInsertBtn', '📋 Copied!', '✏️ Insert');
+      flash('qInsertBtn', '📋 Copied!', '📎 Insert');
     } catch {
-      flash('qInsertBtn', '❌ Failed', '✏️ Insert');
+      flash('qInsertBtn', '❌ Failed', '📎 Insert');
     }
   }
 }
@@ -239,71 +317,185 @@ function buildHistItem(item) {
   const timeStr = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const domain = tryDomain(item.sourceUrl);
 
-  el.innerHTML = `
-    <div class="hist-top">
-      <span class="hist-name" title="${esc(item.fileName)}">${esc(item.fileName)}</span>
-      <button class="del-btn" title="Delete">✕</button>
-    </div>
-    <div class="hist-meta">
-      <span>🌐 ${esc(domain)}</span>
-      <span>📅 ${dateStr} ${timeStr}</span>
-      <span>📝 ${item.wordCount?.toLocaleString() ?? '?'} words</span>
-    </div>
-    <div class="hist-actions">
-      <button class="btn btn-xs btn-primary hist-copy">📋 Copy</button>
-      <button class="btn btn-xs btn-secondary hist-save">💾 Save</button>
-      <button class="btn btn-xs btn-secondary hist-insert">✏️ Insert</button>
-    </div>
-  `;
+  if (item.isArchive && Array.isArray(item.subFiles) && item.subFiles.length > 0) {
+    // ── Archive history item (zip with sub-files) ──
+    const successCount = item.subFiles.filter(f => f.success !== false).length;
+    const failCount = item.subFiles.length - successCount;
 
-  el.querySelector('.del-btn').onclick = async () => {
-    try {
-      await sendMessageWithRetry({ type: 'DELETE_HISTORY_ITEM', id: item.id });
-    } catch {
-      // Silently fail — item will reappear on next renderHistory
-    }
-    el.remove();
-    const remaining = document.querySelectorAll('.hist-item').length;
-    if (remaining === 0) {
-      document.getElementById('emptyState').style.display = 'block';
-    }
-  };
+    el.innerHTML = `
+      <div class="hist-top">
+        <span class="hist-name" title="${esc(item.fileName)}">📦 ${esc(item.fileName)}</span>
+        <button class="del-btn" title="Delete">✕</button>
+      </div>
+      <div class="hist-meta">
+        <span>🌐 ${esc(domain)}</span>
+        <span>📅 ${dateStr} ${timeStr}</span>
+        <span>📄 ${item.subFiles.length} files${failCount > 0 ? ` (${failCount} failed)` : ''}</span>
+        <span>📝 ${item.wordCount?.toLocaleString() ?? '?'} words</span>
+      </div>
+      <button class="hist-archive-toggle">📂 Show files ▾</button>
+      <div class="hist-archive-files" id="arch-files-${item.id}">
+        ${item.subFiles.map((sf, idx) => `
+          <div class="hist-archive-file">
+            <span class="hist-archive-fname" title="${esc(sf.originalName || sf.fileName)}">
+              ${sf.success ? '' : '⚠️ '}${esc(sf.fileName)}
+            </span>
+            <span class="hist-archive-actions">
+              <button class="btn btn-xs btn-primary arch-copy" data-idx="${idx}">📋</button>
+              <button class="btn btn-xs btn-secondary arch-save" data-idx="${idx}">💾</button>
+              <button class="btn btn-xs btn-secondary arch-insert" data-idx="${idx}">📎</button>
+            </span>
+          </div>
+        `).join('')}
+      </div>
+    `;
 
-  el.querySelector('.hist-copy').onclick = async () => {
-    await navigator.clipboard.writeText(item.markdown);
-    flash2(el.querySelector('.hist-copy'), '✅ Copied!', '📋 Copy');
-  };
-
-  el.querySelector('.hist-save').onclick = async () => {
-    try {
-      await sendMessageWithRetry({
-        type: 'DOWNLOAD_FILE',
-        content: item.markdown,
-        fileName: item.fileName,
-      });
-      flash2(el.querySelector('.hist-save'), '✅ Saved!', '💾 Save');
-    } catch {
-      flash2(el.querySelector('.hist-save'), '❌ Failed', '💾 Save');
-    }
-  };
-
-  el.querySelector('.hist-insert').onclick = async () => {
-    try {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (tab?.id) {
-        await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: item.markdown, fileName: item.fileName });
-        flash2(el.querySelector('.hist-insert'), '✅ Sent!', '✏️ Insert');
-      }
-    } catch {
-      // Fallback: copy to clipboard
+    // Delete button
+    el.querySelector('.del-btn').onclick = async () => {
       try {
-        await navigator.clipboard.writeText(item.markdown);
-        flash2(el.querySelector('.hist-insert'), '📋 Copied!', '✏️ Insert');
-      } catch {
-        flash2(el.querySelector('.hist-insert'), '❌ Failed', '✏️ Insert');
+        await sendMessageWithRetry({ type: 'DELETE_HISTORY_ITEM', id: item.id });
+      } catch {}
+      el.remove();
+      const remaining = document.querySelectorAll('.hist-item').length;
+      if (remaining === 0) {
+        document.getElementById('emptyState').style.display = 'block';
       }
-    }
-  };
+    };
+
+    // Archive toggle
+    const toggle = el.querySelector('.hist-archive-toggle');
+    const filesContainer = el.querySelector('.hist-archive-files');
+    let open = false;
+    toggle.onclick = () => {
+      open = !open;
+      filesContainer.classList.toggle('open', open);
+      toggle.textContent = open ? '📂 Hide files ▴' : '📂 Show files ▾';
+    };
+
+    // Per-file action buttons
+    item.subFiles.forEach((sf, idx) => {
+      const copyBtn = el.querySelector(`.arch-copy[data-idx="${idx}"]`);
+      const saveBtn = el.querySelector(`.arch-save[data-idx="${idx}"]`);
+      const insertBtn = el.querySelector(`.arch-insert[data-idx="${idx}"]`);
+
+      if (copyBtn) {
+        copyBtn.onclick = async (e) => {
+          e.stopPropagation();
+          await navigator.clipboard.writeText(sf.markdown);
+          flash2(copyBtn, '✅', '📋');
+        };
+      }
+
+      if (saveBtn) {
+        saveBtn.onclick = async (e) => {
+          e.stopPropagation();
+          try {
+            await sendMessageWithRetry({
+              type: 'DOWNLOAD_FILE',
+              content: sf.markdown,
+              fileName: sf.fileName,
+            });
+            flash2(saveBtn, '✅', '💾');
+          } catch {
+            flash2(saveBtn, '❌', '💾');
+          }
+        };
+      }
+
+      if (insertBtn) {
+        insertBtn.onclick = async (e) => {
+          e.stopPropagation();
+          try {
+            const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+            if (tab?.id) {
+              await browser.tabs.sendMessage(tab.id, {
+                type: 'INSERT_TEXT',
+                text: sf.markdown,
+                fileName: sf.fileName,
+              });
+              flash2(insertBtn, '✅', '📎');
+            }
+          } catch {
+            try {
+              await navigator.clipboard.writeText(sf.markdown);
+              flash2(insertBtn, '📋', '📎');
+            } catch {
+              flash2(insertBtn, '❌', '📎');
+            }
+          }
+        };
+      }
+    });
+
+  } else {
+    // ── Regular (single-file) history item ──
+    el.innerHTML = `
+      <div class="hist-top">
+        <span class="hist-name" title="${esc(item.fileName)}">${esc(item.fileName)}</span>
+        <button class="del-btn" title="Delete">✕</button>
+      </div>
+      <div class="hist-meta">
+        <span>🌐 ${esc(domain)}</span>
+        <span>📅 ${dateStr} ${timeStr}</span>
+        <span>📝 ${item.wordCount?.toLocaleString() ?? '?'} words</span>
+      </div>
+      <div class="hist-actions">
+        <button class="btn btn-xs btn-primary hist-copy">📋 Copy</button>
+        <button class="btn btn-xs btn-secondary hist-save">💾 Save</button>
+        <button class="btn btn-xs btn-secondary hist-insert">📎 Insert</button>
+      </div>
+    `;
+
+    el.querySelector('.del-btn').onclick = async () => {
+      try {
+        await sendMessageWithRetry({ type: 'DELETE_HISTORY_ITEM', id: item.id });
+      } catch {}
+      el.remove();
+      const remaining = document.querySelectorAll('.hist-item').length;
+      if (remaining === 0) {
+        document.getElementById('emptyState').style.display = 'block';
+      }
+    };
+
+    el.querySelector('.hist-copy').onclick = async () => {
+      await navigator.clipboard.writeText(item.markdown);
+      flash2(el.querySelector('.hist-copy'), '✅ Copied!', '📋 Copy');
+    };
+
+    el.querySelector('.hist-save').onclick = async () => {
+      try {
+        await sendMessageWithRetry({
+          type: 'DOWNLOAD_FILE',
+          content: item.markdown,
+          fileName: item.fileName,
+        });
+        flash2(el.querySelector('.hist-save'), '✅ Saved!', '💾 Save');
+      } catch {
+        flash2(el.querySelector('.hist-save'), '❌ Failed', '💾 Save');
+      }
+    };
+
+    el.querySelector('.hist-insert').onclick = async () => {
+      try {
+        const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+        if (tab?.id) {
+          await browser.tabs.sendMessage(tab.id, {
+            type: 'INSERT_TEXT',
+            text: item.markdown,
+            fileName: item.fileName,
+          });
+          flash2(el.querySelector('.hist-insert'), '✅ Sent!', '📎 Insert');
+        }
+      } catch {
+        try {
+          await navigator.clipboard.writeText(item.markdown);
+          flash2(el.querySelector('.hist-insert'), '📋 Copied!', '📎 Insert');
+        } catch {
+          flash2(el.querySelector('.hist-insert'), '❌ Failed', '📎 Insert');
+        }
+      }
+    };
+  }
 
   return el;
 }

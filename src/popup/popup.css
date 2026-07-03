@@ -262,6 +262,99 @@ body {
   border-radius: 7px;
 }
 
+/* ── Zip sub-file selector ───────────────────── */
+.zip-file-selector {
+  margin: 8px 0 6px;
+}
+
+.zip-select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  outline: none;
+}
+
+.zip-select:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px rgba(124,58,237,0.15);
+}
+
+/* ── Archive history expand ───────────────────── */
+.hist-archive-toggle {
+  cursor: pointer;
+  user-select: none;
+  background: none;
+  border: none;
+  font-size: 11px;
+  color: var(--brand);
+  padding: 3px 0;
+  font-weight: 600;
+  transition: color 0.15s;
+}
+
+.hist-archive-toggle:hover {
+  color: var(--brand-dark);
+}
+
+.hist-archive-files {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transition: max-height 0.25s ease, opacity 0.25s ease, margin 0.25s ease;
+}
+
+.hist-archive-files.open {
+  max-height: 300px;
+  opacity: 1;
+  margin-top: 8px;
+}
+
+.hist-archive-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  transition: background 0.12s;
+}
+
+.hist-archive-file:last-child {
+  border-bottom: none;
+}
+
+.hist-archive-file:hover {
+  background: var(--surface2);
+}
+
+.hist-archive-fname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.hist-archive-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.hist-archive-actions .btn-xs {
+  padding: 4px 7px;
+  font-size: 10.5px;
+}
+
 .text-btn {
   background: none;
   border: none;

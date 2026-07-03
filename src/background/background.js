@@ -297,7 +297,7 @@ async function handleImageOCR(message) {
 
 // ── History ─────────────────────────────────────────────────────────────
 
-async function handleSaveConverted({ fileName, markdown, sourceUrl, sourceFileName }) {
+async function handleSaveConverted({ fileName, markdown, sourceUrl, sourceFileName, subFiles, isArchive }) {
   const settings = await getSettings();
   const limit = settings.historyLimit ?? 50;
   const history = await storageGet(HISTORY_KEY, []);
@@ -312,6 +312,20 @@ async function handleSaveConverted({ fileName, markdown, sourceUrl, sourceFileNa
     wordCount: markdown.trim().split(/\s+/).length,
     charCount: markdown.length,
   };
+
+  // If this is a zip archive with sub-files, attach the sub-file data
+  if (isArchive && Array.isArray(subFiles) && subFiles.length > 0) {
+    item.isArchive = true;
+    item.subFiles = subFiles.map(f => ({
+      fileName: f.fileName,
+      originalName: f.originalName,
+      markdown: f.markdown,
+      wordCount: f.wordCount || f.markdown.trim().split(/\s+/).length,
+      charCount: f.charCount || f.markdown.length,
+      success: f.success !== false,
+      error: f.error,
+    }));
+  }
 
   history.unshift(item);
   if (history.length > limit) history.splice(limit);

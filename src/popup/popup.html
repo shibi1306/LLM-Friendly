@@ -27,8 +27,8 @@
       <div class="drop-zone" id="dropZone">
         <span class="drop-icon">📁</span>
         <p>Drop a file here or <label class="browse-link">browse<input type="file" id="fileInput"
-          accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.pptx,.ppt,.html,.htm,.txt,.md,.json,.png,.jpg,.jpeg,.gif,.webp,.bmp"></label></p>
-        <p class="drop-hint">PDF, DOCX, XLSX, PPTX, HTML, images…</p>
+          accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.pptx,.ppt,.html,.htm,.txt,.md,.json,.png,.jpg,.jpeg,.gif,.webp,.bmp,.zip"></label></p>
+        <p class="drop-hint">PDF, DOCX, XLSX, PPTX, HTML, images, ZIP archives…</p>
       </div>
 
       <div class="conv-progress" id="convProgress" style="display:none">
@@ -41,10 +41,13 @@
           <span class="result-ok">✅ Converted</span>
           <span class="result-file" id="resultFile"></span>
         </div>
+        <div class="zip-file-selector" id="zipFileSelector" style="display:none">
+          <select id="zipFileSelect" class="zip-select"></select>
+        </div>
         <div class="result-btns">
           <button class="btn btn-primary" id="qCopyBtn">📋 Copy</button>
           <button class="btn btn-secondary" id="qSaveBtn">💾 Save .md</button>
-          <button class="btn btn-secondary" id="qInsertBtn">✏️ Insert</button>
+          <button class="btn btn-secondary" id="qInsertBtn">📎 Insert</button>
         </div>
       </div>
     </section>
