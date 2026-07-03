@@ -223,10 +223,12 @@
 }
 
 #mditdown-root.mdit-dark .mdit-zip-list {
+  background: #000000;
   border-color: #333333;
 }
 
 #mditdown-root.mdit-dark .mdit-zip-item {
+  background: #000000;
   border-color: #333333;
   color: #ffffff;
 }
@@ -241,6 +243,10 @@
 
 #mditdown-root.mdit-dark .mdit-zip-item.active .mdit-zip-fname {
   color: #a78bfa;
+}
+
+#mditdown-root.mdit-dark .mdit-zip-wc {
+  color: #888888;
 }
 
 /* -- Error -- */

@@ -523,3 +523,9 @@ body {
 [data-theme="dark"] .text-btn:hover { background: rgba(224,49,49,0.2); }
 [data-theme="dark"] .del-btn:hover { background: rgba(224,49,49,0.2); }
 [data-theme="dark"] .hist-item:hover { background: #0a0a0a; }
+
+[data-theme="dark"] .zip-file-list { background: #000000; }
+[data-theme="dark"] .zip-file-item { background: #000000; }
+[data-theme="dark"] .zip-file-item:hover { background: #0a0a0a; }
+[data-theme="dark"] .zip-file-item.active { background: #261e40; }
+[data-theme="dark"] .zip-file-item.active .zip-file-name { color: #a78bfa; }
