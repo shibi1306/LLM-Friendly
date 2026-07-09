@@ -66,7 +66,7 @@ module.exports = (env, argv) => {
               
               // Chrome MV3 strictly forbids remote script-src, but we need wasm-unsafe-eval
               if (manifest.content_security_policy && manifest.content_security_policy.extension_pages) {
-                manifest.content_security_policy.extension_pages = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';";
+                manifest.content_security_policy.extension_pages = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://tessdata.projectnaptha.com https://cdn.jsdelivr.net";
               }
               
               return JSON.stringify(manifest, null, 2);

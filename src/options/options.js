@@ -121,10 +121,60 @@ function renderSiteGrid() {
   });
 }
 
+const OCR_LANGUAGES = [
+  { code: 'eng',       name: 'English' },
+  { code: 'ara',       name: 'Arabic' },
+  { code: 'bul',       name: 'Bulgarian' },
+  { code: 'cat',       name: 'Catalan' },
+  { code: 'ces',       name: 'Czech' },
+  { code: 'chi_sim',   name: 'Chinese Simplified' },
+  { code: 'chi_tra',   name: 'Chinese Traditional' },
+  { code: 'hrv',       name: 'Croatian' },
+  { code: 'dan',       name: 'Danish' },
+  { code: 'nld',       name: 'Dutch' },
+  { code: 'fin',       name: 'Finnish' },
+  { code: 'fra',       name: 'French' },
+  { code: 'deu',       name: 'German' },
+  { code: 'ell',       name: 'Greek' },
+  { code: 'heb',       name: 'Hebrew' },
+  { code: 'hin',       name: 'Hindi' },
+  { code: 'hun',       name: 'Hungarian' },
+  { code: 'ind',       name: 'Indonesian' },
+  { code: 'ita',       name: 'Italian' },
+  { code: 'jpn',       name: 'Japanese' },
+  { code: 'kor',       name: 'Korean' },
+  { code: 'lav',       name: 'Latvian' },
+  { code: 'lit',       name: 'Lithuanian' },
+  { code: 'nor',       name: 'Norwegian' },
+  { code: 'pol',       name: 'Polish' },
+  { code: 'por',       name: 'Portuguese' },
+  { code: 'ron',       name: 'Romanian' },
+  { code: 'rus',       name: 'Russian' },
+  { code: 'srp',       name: 'Serbian' },
+  { code: 'slk',       name: 'Slovak' },
+  { code: 'slv',       name: 'Slovenian' },
+  { code: 'spa',       name: 'Spanish' },
+  { code: 'swe',       name: 'Swedish' },
+  { code: 'tha',       name: 'Thai' },
+  { code: 'tur',       name: 'Turkish' },
+  { code: 'ukr',       name: 'Ukrainian' },
+  { code: 'vie',       name: 'Vietnamese' },
+];
+
+function populateLangSelect() {
+  const select = document.getElementById('ocrLangSelect');
+  select.innerHTML = OCR_LANGUAGES.map(l =>
+    `<option value="${l.code}">${l.name}</option>`
+  ).join('');
+}
+
 function loadUI() {
   document.getElementById('subfolderInput').value = settings.outputSubfolder || 'LLM Friendly';
   document.getElementById('chkAutoConvert').checked = !!settings.autoConvert;
   document.getElementById('chkOcrEnabled').checked = settings.ocrEnabled !== false;
+  // OCR language
+  populateLangSelect();
+  document.getElementById('ocrLangSelect').value = settings.ocrLanguage || 'eng';
   // History limit slider
   const historyLimit = settings.historyLimit ?? 50;
   document.getElementById('historyLimit').value = historyLimit;
@@ -145,6 +195,7 @@ async function save() {
   const subfolder = document.getElementById('subfolderInput').value.trim() || 'LLM Friendly';
   const autoConvert = document.getElementById('chkAutoConvert').checked;
   const ocrEnabled = document.getElementById('chkOcrEnabled').checked;
+  const ocrLanguage = document.getElementById('ocrLangSelect').value;
   const historyLimit = parseInt(document.getElementById('historyLimit').value, 10);
 
   const enabledSites = {};
@@ -159,11 +210,27 @@ async function save() {
     outputSubfolder: subfolder,
     autoConvert,
     ocrEnabled,
+    ocrLanguage,
     enabledSites,
     customSites: settings.customSites || [],
     historyLimit,
     theme
   };
+
+  // Download language pack if changed to a non-English language
+  const languageChanged = ocrLanguage !== settings.ocrLanguage;
+  if (languageChanged && ocrLanguage !== 'eng') {
+    try {
+      await downloadLanguagePack(ocrLanguage);
+    } catch (err) {
+      const status = document.getElementById('saveStatus');
+      status.textContent = `❌ Download failed: ${err.message}`;
+      status.style.color = '#dc2626';
+      status.classList.add('visible');
+      setTimeout(() => status.classList.remove('visible'), 5000);
+      return;
+    }
+  }
 
   await sendMessageWithRetry({ type: 'SAVE_SETTINGS', settings: newSettings });
   settings = newSettings;
@@ -183,6 +250,70 @@ async function save() {
       setTimeout(() => status.classList.remove('visible'), 4000);
     }, 2600);
   }
+}
+
+function getLangName(code) {
+  const lang = OCR_LANGUAGES.find(l => l.code === code);
+  return lang ? lang.name : code;
+}
+
+function onLangDownloadProgress(changes, area) {
+  if (area === 'local' && changes._lang_download_progress) {
+    const { stage, progress } = changes._lang_download_progress.newValue;
+    document.getElementById('langDownloadFill').style.width = `${progress}%`;
+    document.getElementById('langDownloadPercent').textContent = `${progress}%`;
+    if (stage && stage !== 'complete') {
+      const label = stage.charAt(0).toUpperCase() + stage.slice(1).replace(/_/g, ' ');
+      document.getElementById('langDownloadStatus').textContent = label;
+    }
+  }
+}
+
+async function downloadLanguagePack(language) {
+  return new Promise((resolve, reject) => {
+    // Show progress bar
+    const progressEl = document.getElementById('langDownloadProgress');
+    progressEl.style.display = 'flex';
+    document.getElementById('langDownloadFill').style.width = '0%';
+    document.getElementById('langDownloadPercent').textContent = '0%';
+    const langName = getLangName(language);
+    document.getElementById('langDownloadStatus').textContent = `Downloading ${langName}…`;
+
+    // Disable save button during download
+    const saveBtn = document.getElementById('saveBtn');
+    saveBtn.disabled = true;
+    saveBtn.style.opacity = '0.5';
+
+    // Listen for progress updates from offscreen
+    browser.storage.onChanged.addListener(onLangDownloadProgress);
+
+    // Start the download
+    sendMessageWithRetry({ type: 'DOWNLOAD_LANG_PACK', language })
+      .then(result => {
+        if (result && result.error) throw new Error(result.error);
+        // Signal completion
+        document.getElementById('langDownloadFill').style.width = '100%';
+        document.getElementById('langDownloadPercent').textContent = '100%';
+        document.getElementById('langDownloadStatus').textContent = '✅ Language pack ready';
+        // Brief pause so user sees 100%
+        setTimeout(() => {
+          cleanup();
+          resolve();
+        }, 600);
+      })
+      .catch(err => {
+        cleanup();
+        reject(err);
+      });
+
+    function cleanup() {
+      browser.storage.onChanged.removeListener(onLangDownloadProgress);
+      browser.storage.local.remove('_lang_download_progress').catch(() => {});
+      progressEl.style.display = 'none';
+      saveBtn.disabled = false;
+      saveBtn.style.opacity = '1';
+    }
+  });
 }
 
 async function clearHistory() {

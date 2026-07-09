@@ -100,6 +100,12 @@
             <span class="slider"></span>
           </div>
         </label>
+
+        <div class="field" id="ocrLangField">
+          <label for="ocrLangSelect">OCR Language</label>
+          <select id="ocrLangSelect" class="lang-select"></select>
+          <p class="field-hint">English is bundled with the extension. Other languages are downloaded from Tesseract's CDN on first use. <a href="https://tesseract-ocr.github.io/tessdoc/Data-Files#data-files-for-version-400-numerical" target="_blank" rel="noopener">See all supported languages</a>.</p>
+        </div>
       </section>
 
       <!-- History -->
@@ -138,6 +144,15 @@
 
     <!-- Save bar -->
     <footer class="save-bar">
+      <div id="langDownloadProgress" class="download-progress" style="display:none">
+        <div class="progress-row">
+          <span id="langDownloadStatus">Downloading language pack…</span>
+          <span id="langDownloadPercent">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="langDownloadFill" style="width:0%"></div>
+        </div>
+      </div>
       <span id="saveStatus" class="save-status"></span>
       <button class="btn btn-primary" id="saveBtn">Save Settings</button>
     </footer>

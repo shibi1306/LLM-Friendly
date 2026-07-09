@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   },
   autoConvert: false,
   ocrEnabled: true,
+  ocrLanguage: 'eng',
   customSites: [],
   historyLimit: 50,
   theme: 'system',
@@ -243,6 +244,10 @@ const messageHandlers = {
   SAVE_SETTINGS: (message) => saveSettings(message.settings),
   DOWNLOAD_FILE: (message) => downloadFile(message),
   CONVERT_IMAGE_BACKGROUND: (message) => handleImageOCR(message),
+  DOWNLOAD_LANG_PACK: (message) => downloadLangPack(message),
+  LANG_DOWNLOAD_PROGRESS: (message) => {
+    return storageSet({ _lang_download_progress: { stage: message.stage, progress: message.progress } });
+  },
 };
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -267,6 +272,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 async function handleImageOCR(message) {
   let lastError = null;
 
+  // Fetch the user's OCR language setting from storage
+  const settings = await getSettings();
+  const language = message.language || settings.ocrLanguage || 'eng';
+
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await setupOffscreenDocument('offscreen.html');
@@ -276,6 +285,7 @@ async function handleImageOCR(message) {
         type: 'OFFSCREEN_OCR',
         dataUrl: message.dataUrl,
         fileName: message.fileName,
+        language,
       });
 
       if (response?.markdown) return response;
@@ -294,6 +304,36 @@ async function handleImageOCR(message) {
   }
 
   return { error: lastError?.message || 'OCR failed after 2 attempts' };
+}
+
+// ── Language pack download ──────────────────────────────────────
+
+async function downloadLangPack({ language }) {
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await setupOffscreenDocument('offscreen.html');
+
+      const response = await chrome.runtime.sendMessage({
+        type: 'OFFSCREEN_DOWNLOAD_LANG',
+        language,
+      });
+
+      if (response?.success) return { success: true };
+      if (response?.error) throw new Error(response.error);
+      throw new Error('Empty response from language download');
+    } catch (err) {
+      lastError = err;
+      console.warn(`[LLM Friendly] Language download attempt ${attempt}/2 failed:`, err.message);
+      if (attempt === 1) {
+        await sleep(500);
+        try { await chrome.offscreen.closeDocument(); } catch {}
+      }
+    }
+  }
+
+  return { error: lastError?.message || 'Language download failed after 2 attempts' };
 }
 
 // ── History ─────────────────────────────────────────────────────────────
