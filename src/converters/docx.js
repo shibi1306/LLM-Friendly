@@ -13,6 +13,9 @@ turndown.keep(['table', 'thead', 'tbody', 'tr', 'td', 'th']);
 
 export async function convertDOCX(file) {
   const arrayBuffer = await file.arrayBuffer();
+
+  // Let mammoth produce data URLs normally.
+  // augmentOfficeMarkdown will strip them and replace with inline OCR results.
   const result = await mammoth.convertToHtml({ arrayBuffer });
 
   const markdown = turndown.turndown(result.value);

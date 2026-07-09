@@ -66,20 +66,6 @@ function stripOcrHeader(markdown) {
   return lines.slice(start).join('\n').trim();
 }
 
-/**
- * Strip inline data-URL images from the base Markdown.
- *
- * Mammoth (and similar converters) convert embedded images to
- * `![filename](data:image/png;base64,...)` which produces massive
- * base64 blobs in the output.  Since we run OCR on the images
- * separately, remove these blobs from the base text.
- */
-function stripDataUrlImages(markdown) {
-  // Remove markdown image syntax with data URLs, along with any
-  // preceding heading-line caption (e.g. "# Screenshot")
-  return markdown.replace(/^(?:# .*\n?\n?)?!\[.*?\]\(data:[^)]+\)\n?/gm, '').trim();
-}
-
 // ── ZIP image extraction ───────────────────────────────────────────────────
 
 /**
@@ -119,6 +105,14 @@ async function extractMediaDataUrls(arrayBuffer, mediaPrefix) {
       console.warn(`[LLM Friendly] Failed to convert ${name}: ${err.message}`);
     }
   }
+
+  // Sort images by the numeric ID in their filename (image1 < image2 < image10)
+  // so they match the document-order sequence of {LLM_IMAGE_N} placeholders.
+  images.sort((a, b) => {
+    const na = parseInt(a.filename.match(/(\d+)/)?.[1] || '999999', 10);
+    const nb = parseInt(b.filename.match(/(\d+)/)?.[1] || '999999', 10);
+    return na - nb;
+  });
 
   return images;
 }
@@ -194,10 +188,46 @@ function formatOcrBlock(filename, text) {
   return `\n\n### 🖼️ Image OCR — ${name}\n\n\`\`\`text\n${text}\n\`\`\`\n`;
 }
 
+// ── Data URL stripping ──────────────────────────────────────────────────────
+
+/**
+ * Replace markdown image tags with inline data: URLs by sequential
+ * {LLM_IMAGE_N} placeholders.
+ *
+ * Mammoth converts embedded images to data URLs by default.  We strip
+ * them here so OCR blocks can be placed inline at those positions.
+ *
+ * @param {string} markdown - Base markdown that may contain ![alt](data:...)
+ * @returns {{ cleanMarkdown: string, count: number }}
+ */
+function replaceDataUrlImages(markdown) {
+  // Match ![any alt text](data:anything)
+  const regex = /!\[.*?\]\(data:[^)]+\)/g;
+  const matches = [...markdown.matchAll(regex)];
+  if (matches.length === 0) return { cleanMarkdown: markdown, count: 0 };
+
+  // Replace from last to first so earlier indices stay valid
+  let result = markdown;
+  for (let i = matches.length - 1; i >= 0; i--) {
+    result =
+      result.slice(0, matches[i].index) +
+      `{LLM_IMAGE_${i}}` +
+      result.slice(matches[i].index + matches[i][0].length);
+  }
+
+  console.log(`[LLM Friendly] Replaced ${matches.length} data-URL image(s) with placeholders`);
+  return { cleanMarkdown: result, count: matches.length };
+}
+
 // ── Main entry ──────────────────────────────────────────────────────────────
 
 /**
  * Augment an Office-format Markdown document with OCR text from embedded images.
+ *
+ * - DOCX output contains data-URL images (from mammoth) → first strips them
+ *   into {LLM_IMAGE_N} placeholders, then replaces each inline with the
+ *   corresponding OCR block.
+ * - PPTX / XLSX output has no image positions → OCR blocks are appended at the end.
  *
  * @param {File}   file         - The original .docx / .xlsx / .pptx file
  * @param {string} baseMarkdown - Already-converted Markdown text
@@ -207,7 +237,7 @@ function formatOcrBlock(filename, text) {
 export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix) {
   const arrayBuffer = await file.arrayBuffer();
 
-  // 1. Extract images from ZIP media directory
+  // 1. Extract images from ZIP media directory (sorted by numeric ID)
   const images = await extractMediaDataUrls(arrayBuffer, mediaPrefix);
 
   if (images.length === 0) {
@@ -217,18 +247,47 @@ export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix) {
 
   console.log(`[LLM Friendly] Extracted ${images.length} images from ${mediaPrefix}`);
 
-  // 2. Run OCR on each image (sequential)
-  const ocrBlocks = await ocrAllImagesSequential(images);
+  // 2. Replace data-URL images with {LLM_IMAGE_N} placeholders (handles
+  //    mammoth/Turndown output that embeds base64 data URLs).
+  const { cleanMarkdown, count: dataUrlCount } = replaceDataUrlImages(baseMarkdown);
 
-  if (ocrBlocks.length === 0) {
-    console.log(`[LLM Friendly] No OCR results obtained from ${images.length} image(s)`);
-    return baseMarkdown;
+  // 3. Detect {LLM_IMAGE_N} placeholders in the cleaned markdown
+  const placeholderRe = /\{LLM_IMAGE_(\d+)\}/g;
+  const placeholderMatches = [...cleanMarkdown.matchAll(placeholderRe)];
+
+  const isInlineMode = placeholderMatches.length > 0;
+
+  if (isInlineMode) {
+    // ── DOCX: inline replacement ────────────────────────────────────────
+    // Take the first N images (sorted by numeric ID) matching the
+    // N placeholders found in the markdown in document order.
+    const needed = Math.min(images.length, placeholderMatches.length);
+    const targetImages = images.slice(0, needed);
+
+    const ocrBlocks = await ocrAllImagesSequential(targetImages);
+
+    let result = cleanMarkdown;
+
+    for (let idx = 0; idx < ocrBlocks.length; idx++) {
+      // Replace the bare placeholder with the OCR block
+      result = result.split(`{LLM_IMAGE_${idx}}`).join(ocrBlocks[idx]);
+    }
+
+    // Remove any remaining placeholders (OCR failed for those images)
+    result = result.replace(/\{LLM_IMAGE_\d+\}/g, '');
+
+    console.log(`[LLM Friendly] Augmented DOCX with ${ocrBlocks.length} inline OCR block(s)`);
+    return result;
+  } else {
+    // ── PPTX / XLSX: append at end (no position info) ───────────────────
+    const ocrBlocks = await ocrAllImagesSequential(images);
+
+    if (ocrBlocks.length === 0) {
+      return baseMarkdown;
+    }
+
+    const augmented = baseMarkdown + '\n\n---\n\n## Embedded Images\n\n' + ocrBlocks.join('');
+    console.log(`[LLM Friendly] Augmented ${file.name} with ${ocrBlocks.length} appended OCR block(s)`);
+    return augmented;
   }
-
-  // 3. Strip inline data-URL images from base Markdown, then append OCR
-  const cleanMarkdown = stripDataUrlImages(baseMarkdown);
-  const augmented = cleanMarkdown + '\n\n---\n\n## Embedded Images\n\n' + ocrBlocks.join('');
-
-  console.log(`[LLM Friendly] Augmented ${file.name} with ${ocrBlocks.length} OCR block(s)`);
-  return augmented;
 }

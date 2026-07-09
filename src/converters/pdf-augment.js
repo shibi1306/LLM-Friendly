@@ -259,7 +259,7 @@ function processPageOperators(opList, pageObjs) {
   const { fnArray, argsArray } = opList;
   const images = [];
 
-  console.log(`[LLM Friendly DEBUG] processPageOperators: ${fnArray.length} ops, hasObjs=${!!pageObjs}`);
+  console.log(`[LLM Friendly] processPageOperators: ${fnArray.length} ops, hasObjs=${!!pageObjs}`);
 
   // CTM stack for q/Q save/restore
   const ctmStack = [];
@@ -276,12 +276,12 @@ function processPageOperators(opList, pageObjs) {
     // Log unique operators (limit to first occurrence)
     if (!loggedOps.has(fn)) {
       loggedOps.add(fn);
-      console.log(`[LLM Friendly DEBUG] OPS #${i}: ${OPS_NAME[fn] || 'UNKNOWN_' + fn}, args:`, args ? JSON.stringify(args).slice(0, 120) : 'null');
+      console.log(`[LLM Friendly] OPS #${i}: ${OPS_NAME[fn] || 'UNKNOWN_' + fn}, args:`, args ? JSON.stringify(args).slice(0, 120) : 'null');
     }
 
     // Log all image-related operators
     if (imageOpSet.has(fn)) {
-      console.log(`[LLM Friendly DEBUG] IMAGE OPS at #${i}: ${OPS_NAME[fn] || fn}, args:`, args ? JSON.stringify(args).slice(0, 200) : 'null');
+      console.log(`[LLM Friendly] IMAGE OPS at #${i}: ${OPS_NAME[fn] || fn}, args:`, args ? JSON.stringify(args).slice(0, 200) : 'null');
     }
 
     switch (fn) {
@@ -303,20 +303,20 @@ function processPageOperators(opList, pageObjs) {
       case OPS.paintImageXObject:
         try {
           const name = args[0];
-          console.log(`[LLM Friendly DEBUG] paintImageXObject: name="${name}", ctm=[${ctm}]`);
-          console.log(`[LLM Friendly DEBUG] pageObjs.has("${name}"): ${typeof pageObjs.has === 'function' ? pageObjs.has(name) : 'N/A'}`);
+          console.log(`[LLM Friendly] paintImageXObject: name="${name}", ctm=[${ctm}]`);
+          console.log(`[LLM Friendly] pageObjs.has("${name}"): ${typeof pageObjs.has === 'function' ? pageObjs.has(name) : 'N/A'}`);
           const imgData = pageObjs.get(name);
-          console.log(`[LLM Friendly DEBUG] imgData: w=${imgData?.width}, h=${imgData?.height}, data=${!!imgData?.data}, bitmap=${!!imgData?.bitmap}`);
+          console.log(`[LLM Friendly] imgData: w=${imgData?.width}, h=${imgData?.height}, data=${!!imgData?.data}, bitmap=${!!imgData?.bitmap}`);
           if (imgData && (imgData.data || imgData.bitmap) && imgData.width > 0 && imgData.height > 0) {
             images.push({
               imageData: imgData,
               x: ctm[4],
               y: ctm[5],
             });
-            console.log(`[LLM Friendly DEBUG] Image extracted at x=${ctm[4]}, y=${ctm[5]}`);
+            console.log(`[LLM Friendly] Image extracted at x=${ctm[4]}, y=${ctm[5]}`);
           }
         } catch (err) {
-          console.log(`[LLM Friendly DEBUG] pageObjs.get failed: ${err.message}`);
+          console.log(`[LLM Friendly] pageObjs.get failed: ${err.message}`);
         }
         break;
 
@@ -324,11 +324,11 @@ function processPageOperators(opList, pageObjs) {
         // Generic XObject — could be an image or a form
         try {
           const name = args[0];
-          console.log(`[LLM Friendly DEBUG] paintXObject: name="${name}"`);
+          console.log(`[LLM Friendly] paintXObject: name="${name}"`);
           if (typeof pageObjs.has === 'function' && pageObjs.has(name)) {
             const imgData = pageObjs.get(name);
             if (imgData && imgData.data && imgData.width > 0 && imgData.height > 0) {
-              console.log(`[LLM Friendly DEBUG] paintXObject resolved to image: ${imgData.width}x${imgData.height}`);
+              console.log(`[LLM Friendly] paintXObject resolved to image: ${imgData.width}x${imgData.height}`);
               images.push({
                 imageData: imgData,
                 x: ctm[4],
@@ -361,7 +361,7 @@ function processPageOperators(opList, pageObjs) {
       case OPS.paintInlineImageXObject:
         {
           const imgData = args[0];
-          console.log(`[LLM Friendly DEBUG] paintInlineImageXObject: ${imgData ? `width=${imgData.width}, height=${imgData.height}` : 'null'}`);
+          console.log(`[LLM Friendly] paintInlineImageXObject: ${imgData ? `width=${imgData.width}, height=${imgData.height}` : 'null'}`);
           if (imgData && (imgData.data || imgData.bitmap) && imgData.width > 0 && imgData.height > 0) {
             images.push({
               imageData: imgData,
@@ -395,7 +395,7 @@ function processPageOperators(opList, pageObjs) {
     }
   }
 
-  console.log(`[LLM Friendly DEBUG] processPageOperators: found ${images.length} images`);
+  console.log(`[LLM Friendly] processPageOperators: found ${images.length} images`);
   return images;
 }
 
@@ -580,18 +580,18 @@ async function extractImagesWithContext(arrayBuffer) {
 
   let pdf;
   try { pdf = await loadingTask.promise; } catch (err) {
-    console.error(`[LLM Friendly DEBUG] pdfjs getDocument failed: ${err.message}`);
+    console.error(`[LLM Friendly] pdfjs getDocument failed: ${err.message}`);
     throw err;
   }
 
   const numPages = pdf.numPages;
-  console.log(`[LLM Friendly DEBUG] PDF has ${numPages} pages`);
+  console.log(`[LLM Friendly] PDF has ${numPages} pages`);
   const allImages = [];
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     let page;
     try { page = await pdf.getPage(pageNum); } catch (err) {
-      console.error(`[LLM Friendly DEBUG] getPage(${pageNum}) failed: ${err.message}`);
+      console.error(`[LLM Friendly] getPage(${pageNum}) failed: ${err.message}`);
       continue;
     }
 
@@ -600,10 +600,10 @@ async function extractImagesWithContext(arrayBuffer) {
       page.getOperatorList(),
     ]);
 
-    console.log(`[LLM Friendly DEBUG] Page ${pageNum}: ${textContent.items.length} text items, ${opList.fnArray.length} operators`);
+    console.log(`[LLM Friendly] Page ${pageNum}: ${textContent.items.length} text items, ${opList.fnArray.length} operators`);
 
     const rawImages = processPageOperators(opList, page.objs);
-    console.log(`[LLM Friendly DEBUG] Page ${pageNum}: rawImages=${rawImages.length}`);
+    console.log(`[LLM Friendly] Page ${pageNum}: rawImages=${rawImages.length}`);
 
     // Lazy page render canvas — only created if bitmap extraction fails
     let renderedOnce = false;
@@ -612,7 +612,7 @@ async function extractImagesWithContext(arrayBuffer) {
       const { imageData, y } = imgInfo;
 
       if (imageData.width < MIN_IMAGE_DIMENSION || imageData.height < MIN_IMAGE_DIMENSION) {
-        console.log(`[LLM Friendly DEBUG] Skipping small image: ${imageData.width}x${imageData.height}`);
+        console.log(`[LLM Friendly] Skipping small image: ${imageData.width}x${imageData.height}`);
         continue;
       }
 
@@ -656,7 +656,7 @@ async function extractImagesWithContext(arrayBuffer) {
 
   try { await pdf.destroy(); } catch {}
 
-  console.log(`[LLM Friendly DEBUG] Found ${allImages.length} embedded images in PDF`);
+  console.log(`[LLM Friendly] Found ${allImages.length} embedded images in PDF`);
   return allImages;
 }
 
