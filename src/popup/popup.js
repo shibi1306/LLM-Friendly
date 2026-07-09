@@ -124,6 +124,13 @@ async function handleFile(file) {
     return;
   }
 
+  // Fetch the OCR setting before converting
+  let ocrEnabled = true;
+  try {
+    const s = await sendMessageWithRetry({ type: 'GET_SETTINGS' });
+    ocrEnabled = s.ocrEnabled !== false;
+  } catch { /* use default */ }
+
   currentMd = null;
   currentFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
   currentZipResult = null;
@@ -137,7 +144,7 @@ async function handleFile(file) {
   document.getElementById('convFileName').textContent = `Converting ${file.name}…`;
 
   try {
-    const result = await convertFile(file);
+    const result = await convertFile(file, { enableOCR: ocrEnabled });
 
     if (isZipArchive(result)) {
       // ── Zip archive with multiple sub-files ──

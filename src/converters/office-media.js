@@ -234,7 +234,7 @@ function replaceDataUrlImages(markdown) {
  * @param {string} mediaPrefix  - ZIP media directory prefix
  * @returns {Promise<string>}   - Augmented Markdown
  */
-export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix) {
+export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix, enableOCR = true) {
   const arrayBuffer = await file.arrayBuffer();
 
   // 1. Extract images from ZIP media directory (sorted by numeric ID)
@@ -256,6 +256,18 @@ export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix) {
   const placeholderMatches = [...cleanMarkdown.matchAll(placeholderRe)];
 
   const isInlineMode = placeholderMatches.length > 0;
+
+  if (!enableOCR) {
+    // OCR disabled — strip image placeholders from the markdown but don't OCR.
+    // For DOCX: just remove the placeholder images entirely.
+    // For PPTX/XLSX: return markdown as-is (no images in base markdown).
+    if (isInlineMode) {
+      const result = cleanMarkdown.replace(/\{LLM_IMAGE_\d+\}/g, '');
+      console.log(`[LLM Friendly] OCR disabled, stripped ${dataUrlCount} image(s) from markdown`);
+      return result;
+    }
+    return baseMarkdown;
+  }
 
   if (isInlineMode) {
     // ── DOCX: inline replacement ────────────────────────────────────────

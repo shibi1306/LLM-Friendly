@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
     perplexity: true,
   },
   autoConvert: false,
+  ocrEnabled: true,
   customSites: [],
   historyLimit: 50,
   theme: 'system',

@@ -25,21 +25,22 @@ export function getSupportedExtensions() {
   return SUPPORTED_EXTENSIONS;
 }
 
-export async function convertFile(file) {
+export async function convertFile(file, options = {}) {
+  const enableOCR = options.enableOCR !== false; // default true
   const ext = file.name.toLowerCase().split('.').pop();
   switch (ext) {
     case 'pdf':
-      return augmentPDF(file);
+      return augmentPDF(file, enableOCR);
     case 'docx':
     case 'doc':
-      return augmentOfficeMarkdown(file, await convertDOCX(file), 'word/media/');
+      return augmentOfficeMarkdown(file, await convertDOCX(file), 'word/media/', enableOCR);
     case 'xlsx':
     case 'xls':
     case 'csv':
-      return augmentOfficeMarkdown(file, await convertXLSX(file), 'xl/media/');
+      return augmentOfficeMarkdown(file, await convertXLSX(file), 'xl/media/', enableOCR);
     case 'pptx':
     case 'ppt':
-      return augmentOfficeMarkdown(file, await convertPPTX(file), 'ppt/media/');
+      return augmentOfficeMarkdown(file, await convertPPTX(file), 'ppt/media/', enableOCR);
     case 'html':
     case 'htm':
       return convertHTML(file);

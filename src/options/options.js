@@ -124,6 +124,7 @@ function renderSiteGrid() {
 function loadUI() {
   document.getElementById('subfolderInput').value = settings.outputSubfolder || 'LLM Friendly';
   document.getElementById('chkAutoConvert').checked = !!settings.autoConvert;
+  document.getElementById('chkOcrEnabled').checked = settings.ocrEnabled !== false;
   // History limit slider
   const historyLimit = settings.historyLimit ?? 50;
   document.getElementById('historyLimit').value = historyLimit;
@@ -143,6 +144,7 @@ async function loadHistoryCount() {
 async function save() {
   const subfolder = document.getElementById('subfolderInput').value.trim() || 'LLM Friendly';
   const autoConvert = document.getElementById('chkAutoConvert').checked;
+  const ocrEnabled = document.getElementById('chkOcrEnabled').checked;
   const historyLimit = parseInt(document.getElementById('historyLimit').value, 10);
 
   const enabledSites = {};
@@ -156,6 +158,7 @@ async function save() {
     ...settings,
     outputSubfolder: subfolder,
     autoConvert,
+    ocrEnabled,
     enabledSites,
     customSites: settings.customSites || [],
     historyLimit,

@@ -1001,12 +1001,19 @@ function findPageSections(md) {
  * @param {File} file - The PDF file to process
  * @returns {Promise<string>} Augmented Markdown
  */
-export async function augmentPDF(file) {
+export async function augmentPDF(file, enableOCR = true) {
   console.time('[LLM Friendly] PDF augmentation');
 
   // Step 1: Generate base Markdown (unchanged pipeline)
   const baseMarkdown = await convertPDF(file);
   console.log('[LLM Friendly] Base Markdown generated');
+
+  // Fast path: OCR disabled — return text-only Markdown
+  if (!enableOCR) {
+    console.log('[LLM Friendly] OCR disabled — returning text-only Markdown');
+    console.timeEnd('[LLM Friendly] PDF augmentation');
+    return baseMarkdown;
+  }
 
   // Step 2: Extract embedded images with context anchors
   const arrayBuffer = await file.arrayBuffer();

@@ -27,6 +27,7 @@ let convertedFileName = null;
 let currentZipResult = null;
 let currentSiteEnabled = true;
 let autoConvertEnabled = false;
+let ocrEnabled = true;
 let currentTheme = 'system';
 let mutationObserver = null;
 let dragListenerAdded = false;
@@ -53,6 +54,7 @@ async function init() {
   // Check if current site is enabled
   currentSiteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
+  ocrEnabled = settings.ocrEnabled !== false;
   console.log('[LLM Friendly] Site enabled:', currentSiteEnabled, 'Auto-convert:', autoConvertEnabled);
   if (!currentSiteEnabled) {
     console.log('[LLM Friendly] Extension disabled for this site');
@@ -78,6 +80,7 @@ async function init() {
 async function handleSettingsUpdate(settings) {
   const siteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
+  ocrEnabled = settings.ocrEnabled !== false;
 
   // Update theme
   if (settings.theme && settings.theme !== currentTheme) {
@@ -561,7 +564,7 @@ async function runConversion(file, card) {
   currentZipResult = null;
 
   try {
-    const result = await convertFile(file);
+    const result = await convertFile(file, { enableOCR: ocrEnabled });
 
     if (isZipArchive(result)) {
       // ── Zip archive result: show sub-file selector ──
