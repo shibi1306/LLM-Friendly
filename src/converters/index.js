@@ -1,6 +1,7 @@
 import { convertPDF } from './pdf.js';
 import { augmentPDF } from './pdf-augment.js';
 import { convertDOCX } from './docx.js';
+import { augmentOfficeMarkdown } from './office-media.js';
 import { convertXLSX } from './xlsx.js';
 import { convertHTML } from './html.js';
 import { convertPPTX } from './pptx.js';
@@ -31,14 +32,14 @@ export async function convertFile(file) {
       return augmentPDF(file);
     case 'docx':
     case 'doc':
-      return convertDOCX(file);
+      return augmentOfficeMarkdown(file, await convertDOCX(file), 'word/media/');
     case 'xlsx':
     case 'xls':
     case 'csv':
-      return convertXLSX(file);
+      return augmentOfficeMarkdown(file, await convertXLSX(file), 'xl/media/');
     case 'pptx':
     case 'ppt':
-      return convertPPTX(file);
+      return augmentOfficeMarkdown(file, await convertPPTX(file), 'ppt/media/');
     case 'html':
     case 'htm':
       return convertHTML(file);
