@@ -1,4 +1,5 @@
 import { convertPDF } from './pdf.js';
+import { augmentPDF } from './pdf-augment.js';
 import { convertDOCX } from './docx.js';
 import { convertXLSX } from './xlsx.js';
 import { convertHTML } from './html.js';
@@ -27,7 +28,7 @@ export async function convertFile(file) {
   const ext = file.name.toLowerCase().split('.').pop();
   switch (ext) {
     case 'pdf':
-      return convertPDF(file);
+      return augmentPDF(file);
     case 'docx':
     case 'doc':
       return convertDOCX(file);
