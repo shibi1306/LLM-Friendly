@@ -86,6 +86,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('qCopyBtn').onclick = () => copyMd();
   document.getElementById('qSaveBtn').onclick = () => saveMd();
   document.getElementById('qInsertBtn').onclick = () => insertMd();
+  document.getElementById('qInsertAllBtn').onclick = () => insertAllMd();
 });
 
 // ── Drop zone ────────────────────────────────────────────────────────
@@ -164,6 +165,9 @@ async function handleFile(file) {
       // Select the first sub-file by default
       selectZipSubFile(0);
 
+      // Show Insert All button for multi-file archives
+      document.getElementById('qInsertAllBtn').style.display = 'inline-flex';
+
       // Save archive to history
       sendMessageWithRetry({
         type: 'SAVE_CONVERTED',
@@ -185,10 +189,12 @@ async function handleFile(file) {
     } else {
       // ── Single-file result ──
       currentMd = result;
+      currentZipResult = null; // clear any previous archive
 
       document.getElementById('convProgress').style.display = 'none';
       document.getElementById('convResult').style.display = 'block';
       document.getElementById('resultFile').textContent = currentFileName;
+      document.getElementById('qInsertAllBtn').style.display = 'none';
 
       // Save to history (best-effort)
       sendMessageWithRetry({
@@ -302,6 +308,117 @@ async function insertMd() {
   }
 }
 
+/**
+ * Insert all sub-files from a ZIP archive by sending each .md file
+ * separately to the active tab's content script.
+ */
+async function insertAllMd() {
+  if (!currentZipResult) return;
+  const files = currentZipResult.subFiles.filter(sf => sf.success !== false);
+  if (files.length === 0) return;
+
+  let tab;
+  try {
+    [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  } catch {
+    tab = null;
+  }
+
+  if (!tab?.id) {
+    // Fallback: copy combined text to clipboard
+    const combined = files.map(sf => sf.markdown).join('\n\n---\n\n');
+    try {
+      await navigator.clipboard.writeText(combined);
+      flash('qInsertAllBtn', '📋 Copied!', '📎 Insert All');
+    } catch {
+      flash('qInsertAllBtn', '❌ Failed', '📎 Insert All');
+    }
+    return;
+  }
+
+  // Send each file as a separate INSERT_TEXT message with a small delay
+  // between them so the site can process each upload independently.
+  let successCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    try {
+      await browser.tabs.sendMessage(tab.id, {
+        type: 'INSERT_TEXT',
+        text: files[i].markdown,
+        fileName: files[i].fileName,
+      });
+      successCount++;
+      if (i < files.length - 1) {
+        // Small delay between inserts to give the site time to process each file
+        await new Promise(r => setTimeout(r, 300));
+      }
+    } catch {
+      // Continue trying the remaining files
+    }
+  }
+
+  if (successCount > 0) {
+    flash('qInsertAllBtn', `✅ ${successCount}/${files.length} files attached!`, '📎 Insert All');
+  } else {
+    // All failed — try clipboard fallback
+    try {
+      const combined = files.map(sf => sf.markdown).join('\n\n---\n\n');
+      await navigator.clipboard.writeText(combined);
+      flash('qInsertAllBtn', '📋 Copied!', '📎 Insert All');
+    } catch {
+      flash('qInsertAllBtn', '❌ Failed', '📎 Insert All');
+    }
+  }
+}
+
+/**
+ * Insert all sub-files from a history archive item by sending each .md file
+ * separately to the active tab's content script.
+ */
+async function insertAllArchiveMd(subFiles) {
+  const files = subFiles.filter(sf => sf.success !== false);
+  if (files.length === 0) return;
+
+  let tab;
+  try {
+    [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  } catch {
+    tab = null;
+  }
+
+  if (!tab?.id) {
+    // Fallback: copy combined text to clipboard
+    const combined = files.map(sf => sf.markdown).join('\n\n---\n\n');
+    try {
+      await navigator.clipboard.writeText(combined);
+    } catch {}
+    return;
+  }
+
+  let successCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    try {
+      await browser.tabs.sendMessage(tab.id, {
+        type: 'INSERT_TEXT',
+        text: files[i].markdown,
+        fileName: files[i].fileName,
+      });
+      successCount++;
+      if (i < files.length - 1) {
+        await new Promise(r => setTimeout(r, 300));
+      }
+    } catch {
+      // Continue trying remaining files
+    }
+  }
+
+  if (successCount === 0) {
+    try {
+      const combined = files.map(sf => sf.markdown).join('\n\n---\n\n');
+      await navigator.clipboard.writeText(combined);
+    } catch {}
+  }
+}
+
 // ── History rendering ──────────────────────────────────────────────────
 
 async function renderHistory() {
@@ -357,6 +474,7 @@ function buildHistItem(item) {
         <span>📝 ${item.wordCount?.toLocaleString() ?? '?'} words</span>
       </div>
       <button class="hist-archive-toggle">📂 Show files ▾</button>
+      <button class="btn btn-xs btn-primary hist-insert-all-archive" style="margin-top:4px">📎 Insert All</button>
       <div class="hist-archive-files" id="arch-files-${item.id}">
         ${item.subFiles.map((sf, idx) => `
           <div class="hist-archive-file">
@@ -394,6 +512,19 @@ function buildHistItem(item) {
       filesContainer.classList.toggle('open', open);
       toggle.textContent = open ? '📂 Hide files ▴' : '📂 Show files ▾';
     };
+
+    // Insert All button for archive history item
+    const insertAllBtn = el.querySelector('.hist-insert-all-archive');
+    if (insertAllBtn) {
+      insertAllBtn.onclick = async (e) => {
+        e.stopPropagation();
+        await insertAllArchiveMd(item.subFiles);
+        // Brief flash feedback (no dedicated flash target, so update text briefly)
+        const orig = insertAllBtn.textContent;
+        insertAllBtn.textContent = `✅ ${item.subFiles.filter(sf => sf.success !== false).length} attached!`;
+        setTimeout(() => { insertAllBtn.textContent = orig; }, 2000);
+      };
+    }
 
     // Per-file action buttons
     item.subFiles.forEach((sf, idx) => {

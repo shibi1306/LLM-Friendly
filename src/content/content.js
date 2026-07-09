@@ -480,6 +480,7 @@ function buildOverlay(file) {
           <button class="mdit-btn mdit-primary mdit-copy">📋 Copy</button>
           <button class="mdit-btn mdit-secondary mdit-insert">📎 Insert</button>
           <button class="mdit-btn mdit-secondary mdit-save">💾 Save .md</button>
+          <button class="mdit-btn mdit-primary mdit-insert-all mdit-hidden">📎 Insert All</button>
         </div>
       </div>
 
@@ -589,6 +590,13 @@ async function runConversion(file, card) {
       buildZipFileList(result, card);
       show(card.querySelector('#mdit-zip-list'), 'block');
 
+      // Show Insert All button and wire it up for multi-file archives
+      const insertAllBtn = card.querySelector('.mdit-insert-all');
+      if (insertAllBtn) {
+        show(insertAllBtn, 'inline-flex');
+        insertAllBtn.onclick = () => doInsertAll(result, card);
+      }
+
       // Show preview for the first file
       const preview = (firstValid?.markdown || '').substring(0, 400);
       card.querySelector('#mdit-preview').textContent =
@@ -625,6 +633,8 @@ async function runConversion(file, card) {
       // Hide zip list if visible
       const list = card.querySelector('#mdit-zip-list');
       if (list) hide(list);
+      const insertAllBtn = card.querySelector('.mdit-insert-all');
+      if (insertAllBtn) hide(insertAllBtn);
 
       hide(card.querySelector('.mdit-loading'));
       show(card.querySelector('.mdit-result'), 'block');
@@ -783,6 +793,73 @@ function fallbackToClipboard(card) {
   navigator.clipboard.writeText(convertedContent).then(() => {
     flashBtn(card.querySelector('.mdit-insert'), '📋 Copied!', '📎 Insert');
   });
+}
+
+/**
+ * Insert all sub-files from a ZIP archive by uploading each .md file
+ * separately. Uses a single paste event with all files in the DataTransfer
+ * so the chat site receives them as individual uploads.
+ */
+function doInsertAll(zipResult, card) {
+  const subFiles = zipResult.subFiles.filter(sf => sf.success !== false);
+  if (subFiles.length === 0) return;
+
+  const files = subFiles.map(sf =>
+    new File([sf.markdown], sf.fileName, { type: 'text/markdown' })
+  );
+
+  // Strategy 1: Set multiple files on the file input element
+  const fileInput = document.querySelector('input[type="file"]');
+  if (fileInput) {
+    try {
+      const dt = new DataTransfer();
+      files.forEach(f => dt.items.add(f));
+      const nativeSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype, 'files'
+      ).set;
+      nativeSetter.call(fileInput, dt.files);
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+      flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${files.length} files attached!`, '📎 Insert All');
+      return;
+    } catch (e) {
+      // Fall through to paste approach
+    }
+  }
+
+  // Strategy 2: Single paste event with all files
+  const hostname = location.hostname;
+  const selector = SITE_INPUT_SELECTORS[hostname] || '[contenteditable="true"], textarea';
+  let input = document.activeElement;
+  if (
+    !input ||
+    input === document.body ||
+    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
+  ) {
+    input = document.querySelector(selector);
+  }
+  if (!input) {
+    // Fallback: copy combined text to clipboard
+    const combined = files.map(f => f.markdown).join('\n\n---\n\n');
+    navigator.clipboard.writeText(combined).then(() => {
+      flashBtn(card.querySelector('.mdit-insert-all'), '📋 Copied!', '📎 Insert All');
+    });
+    return;
+  }
+  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
+    input = input.closest('[contenteditable]');
+  }
+
+  input.focus();
+  const dt = new DataTransfer();
+  files.forEach(f => dt.items.add(f));
+  const ev = new ClipboardEvent('paste', {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: dt,
+  });
+  input.dispatchEvent(ev);
+  flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${files.length} files attached!`, '📎 Insert All');
 }
 
 async function doSave(file, card) {
