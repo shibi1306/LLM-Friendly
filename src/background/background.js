@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
     perplexity: true,
   },
   autoConvert: false,
+  interceptFiles: true,
   ocrEnabled: true,
   ocrLanguage: 'eng',
   customSites: [],

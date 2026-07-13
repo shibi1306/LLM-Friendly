@@ -27,15 +27,22 @@ let convertedFileName = null;
 let currentZipResult = null;
 let currentSiteEnabled = true;
 let autoConvertEnabled = false;
+let interceptFilesEnabled = true;
 let ocrEnabled = true;
 let currentTheme = 'system';
 let mutationObserver = null;
 let dragListenerAdded = false;
+let pasteListenerAdded = false;
 
 // Paste interception — store file+target so we can re-dispatch on skip
 let pendingPasteFile = null;
 let pendingPasteTarget = null;
 let isRedispatchingPaste = false; // guard to prevent intercepting our own synthetic event
+
+// Drop interception — store file+target so we can re-dispatch on skip
+let pendingDropFile = null;
+let pendingDropTarget = null;
+let isRedispatchingDrop = false; // guard to prevent intercepting our own synthetic drop
 
 async function init() {
   console.log('[LLM Friendly] Initializing on', window.location.hostname);
@@ -54,13 +61,17 @@ async function init() {
   // Check if current site is enabled
   currentSiteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
+  interceptFilesEnabled = settings.interceptFiles !== false;
   ocrEnabled = settings.ocrEnabled !== false;
-  console.log('[LLM Friendly] Site enabled:', currentSiteEnabled, 'Auto-convert:', autoConvertEnabled);
+  console.log('[LLM Friendly] Site enabled:', currentSiteEnabled, 'Auto-convert:', autoConvertEnabled, 'Intercept files:', interceptFilesEnabled);
   if (!currentSiteEnabled) {
     console.log('[LLM Friendly] Extension disabled for this site');
     return;
   }
 
+  // Always set up listeners so we can offer conversion even in non-intercept mode.
+  // The handlers themselves check interceptFilesEnabled to decide whether to
+  // block the file or let it upload while still offering conversion.
   watchFileInputs();
   setupDragDetection();
   setupPasteDetection();
@@ -80,6 +91,8 @@ async function init() {
 async function handleSettingsUpdate(settings) {
   const siteEnabled = await isSiteEnabled(settings);
   autoConvertEnabled = settings.autoConvert === true;
+  const wasIntercepting = interceptFilesEnabled;
+  interceptFilesEnabled = settings.interceptFiles !== false;
   ocrEnabled = settings.ocrEnabled !== false;
 
   // Update theme
@@ -95,8 +108,19 @@ async function handleSettingsUpdate(settings) {
   } else if (!currentSiteEnabled && siteEnabled) {
     // Re-enable extension on this tab
     currentSiteEnabled = true;
-    watchFileInputs();
-    setupDragDetection();
+    // Listeners are always set up at init; the flags control their behavior
+  }
+
+  // When intercept is toggled while site is enabled, just update the flag.
+  // Listeners are always attached and already guard on interceptFilesEnabled —
+  // they'll switch between blocking and non-blocking mode automatically.
+  if (currentSiteEnabled && siteEnabled && !interceptFilesEnabled && wasIntercepting) {
+    // Turned off — remove any pending prompt but keep listeners active
+    removeOverlay();
+    pendingPasteFile = null;
+    pendingPasteTarget = null;
+    pendingDropFile = null;
+    pendingDropTarget = null;
   }
 }
 
@@ -112,6 +136,10 @@ function cleanup() {
 
   // Clear attached inputs tracking (listeners remain but will be blocked by checks)
   // We can't remove listeners from WeakSet items, but the checks will prevent action
+
+  // Reset listener guards so they can be re-added when interception turns back on
+  dragListenerAdded = false;
+  pasteListenerAdded = false;
 }
 
 // ── Theme ──────────────────────────────────────────────────────────────
@@ -226,38 +254,183 @@ async function onFileInputChange(e) {
     return;
   }
 
-  if (autoConvertEnabled) {
-    console.log('[LLM Friendly] Auto-converting file:', file.name);
-    startConversion(file);
+  if (interceptFilesEnabled) {
+    // Intercept mode: block the file from uploading, offer to convert first
+    const input = e.target;
+    input.value = '';
+    pendingDropFile = file;
+    pendingDropTarget = input;
+
+    if (autoConvertEnabled) {
+      console.log('[LLM Friendly] Auto-converting file:', file.name);
+      pendingDropFile = null;
+      pendingDropTarget = null;
+      startConversion(file);
+    } else {
+      console.log('[LLM Friendly] Showing prompt for file:', file.name);
+      showPrompt(file, input);
+    }
   } else {
-    console.log('[LLM Friendly] Showing prompt for file:', file.name);
-    showPrompt(file, e.target);
+    // Non-intercept mode: let the file upload to chat normally,
+    // but still offer conversion as an option
+    console.log('[LLM Friendly] File uploading to chat (intercept disabled). Optionally converting:', file.name);
+    if (autoConvertEnabled) {
+      startConversion(file);
+    } else {
+      showPromptFixed(file);
+    }
   }
 }
 
 function setupDragDetection() {
   if (dragListenerAdded) return;
+
+  /**
+   * Prevent the site's drag-enter overlay from showing.
+   * Stops propagation at the document capture phase so the event never
+   * reaches the site's target/bubble handlers.
+   *
+   * Sites like ChatGPT have a window-level capture handler for dragenter
+   * that fires BEFORE this handler.  We call cleanupDragOverlay() here
+   * to immediately dismiss whatever overlay their handler showed.
+   */
+  document.addEventListener('dragenter', e => {
+    if (!currentSiteEnabled || !interceptFilesEnabled) return;
+    if (isRedispatchingDrop) return;
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, { capture: true });
+
+  // Also suppress dragover to stop the site's drag-over feedback
+  document.addEventListener('dragover', e => {
+    if (!currentSiteEnabled || !interceptFilesEnabled) return;
+    if (isRedispatchingDrop) return;
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, { capture: true });
+
   document.addEventListener('drop', e => {
+    if (isRedispatchingDrop) return;
     if (!currentSiteEnabled) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file || !isSupported(file.name)) return;
-    console.log('[LLM Friendly] File dropped:', file.name);
-    // Give the page its drop event first
-    setTimeout(() => {
+
+    if (interceptFilesEnabled) {
+      // Intercept mode: block the drop, offer to convert first
+      console.log('[LLM Friendly] File dropped, intercepting:', file.name);
+      e.preventDefault();
+      e.stopPropagation();
+      cleanupDragOverlay();
+
+      pendingDropFile = file;
+      pendingDropTarget = e.target || document.activeElement || document.body;
+
+      if (autoConvertEnabled) {
+        pendingDropFile = null;
+        pendingDropTarget = null;
+        startConversion(file);
+      } else {
+        showPromptFixed(file);
+      }
+    } else {
+      // Non-intercept mode: let the drop through, but still offer conversion
+      console.log('[LLM Friendly] File dropped (intercept disabled). Optionally converting:', file.name);
       if (autoConvertEnabled) {
         startConversion(file);
       } else {
         showPromptFixed(file);
       }
-    }, 250);
-  }, { capture: true, passive: true });
+    }
+  }, { capture: true });
   dragListenerAdded = true;
-  console.log('[LLM Friendly] Drag-drop detection enabled');
+  console.log('[LLM Friendly] Drag-drop interception enabled');
+}
+
+/**
+ * Clean up drag-over overlays shown by the page's window-level dragenter
+ * handlers.  Uses two strategies:
+ *
+ *   A. Dispatch a synthetic dragleave from the document root so it bubbles
+ *      up to the window, triggering the site's own dragleave handler.
+ *   B. Directly find and hide common drag-overlay elements.
+ */
+function cleanupDragOverlay() {
+  // Strategy A: Synthetic dragleave that carries Files in types so the
+  // site's handler doesn't filter it out as unrelated.
+  try {
+    const dt = new DataTransfer();
+    // Populate types array — some sites check dataTransfer.types to decide
+    // whether the dragleave is relevant.  We can't add actual files without
+    // having them here (they're only available on drop), but we can make
+    // the types array look like a file drag by adding the "Files" type.
+    // Unfortunately DataTransfer.items.add() also adds a File, which we
+    // don't have in this context.  Instead, create the event without
+    // dataTransfer — most sites just check event.type === 'dragleave'.
+    const leaveEvent = new DragEvent('dragleave', {
+      bubbles: true,
+      cancelable: true,
+    });
+    document.documentElement.dispatchEvent(leaveEvent);
+  } catch (_) {}
+
+  // Strategy B: Direct DOM cleanup — find overlay elements that chat sites
+  // show during file drags and hide them.
+  //
+  // ChatGPT: renders a fixed fullscreen overlay div inside a portal.
+  // Common patterns: role="region", data-testid="file-upload-overlay",
+  // aria-label containing "drop" or "upload".
+  const overlays = document.querySelectorAll(
+    'div[role="region"][aria-label*="drop" i], ' +
+    'div[role="region"][aria-label*="upload" i], ' +
+    'div[data-testid*="file-upload" i], ' +
+    'div[data-testid*="drop" i], ' +
+    'div[class*="file-drop"], ' +
+    'div[class*="drag-over"], ' +
+    'div[class*="dropzone"], ' +
+    // Generic: any sibling div with position:fixed that appeared during drag
+    // and contains text about dropping
+    'body > div[style*="position: fixed"][style*="z-index"]'
+  );
+  for (const el of overlays) {
+    // Don't touch our own overlay
+    if (el.classList.contains('mdit-card') || el.id === 'mditdown-root') continue;
+    el.style.display = 'none';
+    el.hidden = true;
+  }
+
+  // Strategy C: For ChatGPT specifically — find any fixed-position overlay
+  // that is a direct child of body with very high z-index.  These are
+  // usually portals rendered by the app.
+  if (location.hostname === 'chatgpt.com' || location.hostname === 'chat.openai.com') {
+    try {
+      const bodyChildren = document.body.children;
+      for (let i = 0; i < bodyChildren.length; i++) {
+        const child = bodyChildren[i];
+        if (child === document.getElementById('mditdown-root')) continue;
+        const cs = getComputedStyle(child);
+        if (cs.position === 'fixed' && parseInt(cs.zIndex) > 1000) {
+          // Check if it looks like a drag-overlay (no meaningful content,
+          // fullscreen dimensions)
+          if (cs.top === '0px' && cs.left === '0px' &&
+              (cs.width === '100%' || cs.width === '100vw') &&
+              (cs.height === '100%' || cs.height === '100vh')) {
+            child.style.display = 'none';
+            child.hidden = true;
+          }
+        }
+      }
+    } catch (_) {}
+  }
 }
 
 // ── Paste interception ─────────────────────────────────────────────
 
 function setupPasteDetection() {
+  if (pasteListenerAdded) return;
   // Listen on window with capture to beat any site-level window capture handlers.
   // window capture fires BEFORE document capture — most chat sites use
   // window-level paste handlers, so we must be first in line.
@@ -273,32 +446,38 @@ function setupPasteDetection() {
       if (item.kind === 'file') {
         const file = item.getAsFile();
         if (file && isSupported(file.name)) {
-          console.log('[LLM Friendly] File pasted, intercepting:', file.name);
+          console.log('[LLM Friendly] File pasted:', file.name);
 
-          // Store the file and the paste target so we can re-dispatch later
-          pendingPasteFile = file;
-          // Try to get the active element as target; fall back to document.body
-          pendingPasteTarget = e.target || document.activeElement || document.body;
+          if (interceptFilesEnabled) {
+            // Intercept mode: block the paste, offer to convert first
+            pendingPasteFile = file;
+            pendingPasteTarget = e.target || document.activeElement || document.body;
+            e.preventDefault();
+            e.stopImmediatePropagation();
 
-          // Block the page from receiving this paste event
-          e.preventDefault();
-          e.stopImmediatePropagation();
-
-          if (autoConvertEnabled) {
-            // Auto-convert: no prompt, don't need to re-dispatch
-            pendingPasteFile = null;
-            pendingPasteTarget = null;
-            startConversion(file);
+            if (autoConvertEnabled) {
+              pendingPasteFile = null;
+              pendingPasteTarget = null;
+              startConversion(file);
+            } else {
+              showPromptFixed(file);
+            }
           } else {
-            // Show conversion prompt immediately
-            showPromptFixed(file);
+            // Non-intercept mode: let the paste through, but still offer conversion
+            console.log('[LLM Friendly] File pasted (intercept disabled). Optionally converting:', file.name);
+            if (autoConvertEnabled) {
+              startConversion(file);
+            } else {
+              showPromptFixed(file);
+            }
           }
           break;
         }
       }
     }
   }, { capture: true });
-  console.log('[LLM Friendly] Paste detection enabled (window capture, with re-dispatch on skip)');
+  pasteListenerAdded = true;
+  console.log('[LLM Friendly] Paste detection enabled');
 }
 
 /**
@@ -306,36 +485,19 @@ function setupPasteDetection() {
  * can handle it normally (upload the file). Called when the user
  * clicks Skip or Close on the conversion prompt.
  */
-function allowOriginalPaste() {
-  if (!pendingPasteFile) return;
-
-  const file = pendingPasteFile;
-  const target = pendingPasteTarget || document.activeElement || document.body;
-
-  // Clear stored state before re-dispatching
-  pendingPasteFile = null;
-  pendingPasteTarget = null;
-
-  console.log('[LLM Friendly] Re-dispatching paste for original upload:', file.name);
-  isRedispatchingPaste = true;
-  try {
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    const pasteEvent = new ClipboardEvent('paste', {
-      bubbles: true,
-      cancelable: true,
-      clipboardData: dt,
-    });
-    target.dispatchEvent(pasteEvent);
-  } finally {
-    isRedispatchingPaste = false;
-  }
-}
-
 // ── Overlay ──────────────────────────────────────────────────────────
 
 function showPrompt(file, anchor) {
+  // Save pending state so the skip/convert buttons can re-dispatch
+  const savedPasteFile = pendingPasteFile;
+  const savedPasteTarget = pendingPasteTarget;
+  const savedDropFile = pendingDropFile;
+  const savedDropTarget = pendingDropTarget;
   removeOverlay();
+  pendingPasteFile = savedPasteFile;
+  pendingPasteTarget = savedPasteTarget;
+  pendingDropFile = savedDropFile;
+  pendingDropTarget = savedDropTarget;
   const el = buildOverlay(file);
   document.body.appendChild(el);
   applyThemeToOverlay();
@@ -396,7 +558,16 @@ function showPrompt(file, anchor) {
 }
 
 function showPromptFixed(file) {
+  // Save pending state so the skip/convert buttons can re-dispatch
+  const savedPasteFile = pendingPasteFile;
+  const savedPasteTarget = pendingPasteTarget;
+  const savedDropFile = pendingDropFile;
+  const savedDropTarget = pendingDropTarget;
   removeOverlay();
+  pendingPasteFile = savedPasteFile;
+  pendingPasteTarget = savedPasteTarget;
+  pendingDropFile = savedDropFile;
+  pendingDropTarget = savedDropTarget;
   const el = buildOverlay(file);
   document.body.appendChild(el);
   applyThemeToOverlay();
@@ -493,16 +664,31 @@ function buildOverlay(file) {
 
   const card = el.querySelector('.mdit-card');
 
-  // Skip button — allow the original paste through, then remove overlay
+  // Skip button — insert the original file into the chat (same mechanism
+  // the Insert button uses after conversion), then remove the overlay.
   el.querySelector('.mdit-skip').onclick = () => {
-    allowOriginalPaste();
+    const file = pendingPasteFile || pendingDropFile;
+    if (file) {
+      isRedispatchingPaste = true;
+      try {
+        attachOriginalFile(file);
+      } finally {
+        isRedispatchingPaste = false;
+      }
+    }
+    pendingPasteFile = null;
+    pendingPasteTarget = null;
+    pendingDropFile = null;
+    pendingDropTarget = null;
     removeOverlay();
   };
 
-  // Convert button — discard pending paste (don't re-dispatch), run conversion
+  // Convert button — discard pending files, run conversion
   el.querySelector('.mdit-convert').onclick = () => {
     pendingPasteFile = null;
     pendingPasteTarget = null;
+    pendingDropFile = null;
+    pendingDropTarget = null;
     runConversion(file, card);
   };
 
@@ -535,7 +721,17 @@ function hide(el) {
  * Used when auto-convert is enabled.
  */
 function startConversion(file) {
+  // Save pending state (auto-convert callers already cleared it, but
+  // this guards against any path that doesn't)
+  const savedPasteFile = pendingPasteFile;
+  const savedPasteTarget = pendingPasteTarget;
+  const savedDropFile = pendingDropFile;
+  const savedDropTarget = pendingDropTarget;
   removeOverlay();
+  pendingPasteFile = savedPasteFile;
+  pendingPasteTarget = savedPasteTarget;
+  pendingDropFile = savedDropFile;
+  pendingDropTarget = savedDropTarget;
   const el = buildOverlay(file);
   document.body.appendChild(el);
   applyThemeToOverlay();
@@ -778,6 +974,48 @@ function attachMdAsFile(content, fileName) {
   return true;
 }
 
+/**
+ * Insert the original file into the chat input via paste (same mechanism as
+ * attachMdAsFile / the Insert button after conversion).  Only uses the paste
+ * strategy — setting .files on a visible file input would trigger the host
+ * site's own change handler and cause "already uploaded" errors (ChatGPT).
+ */
+function attachOriginalFile(file) {
+  const hostname = location.hostname;
+  const selector = SITE_INPUT_SELECTORS[hostname] || '[contenteditable="true"], textarea';
+
+  let input = document.activeElement;
+  if (
+    !input ||
+    input === document.body ||
+    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
+  ) {
+    input = document.querySelector(selector);
+  }
+
+  if (!input) {
+    console.warn('[LLM Friendly] attachOriginalFile: no chat input found');
+    return false;
+  }
+
+  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
+    input = input.closest('[contenteditable]');
+  }
+
+  input.focus();
+
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  const ev = new ClipboardEvent('paste', {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: dt,
+  });
+  input.dispatchEvent(ev);
+  console.log('[LLM Friendly] Original file attached via paste:', file.name);
+  return true;
+}
+
 function doInsert(card) {
   if (!convertedContent || !convertedFileName) return;
 
@@ -917,6 +1155,10 @@ function removeOverlay() {
   convertedContent = null;
   convertedFileName = null;
   currentZipResult = null;
+  pendingPasteFile = null;
+  pendingPasteTarget = null;
+  pendingDropFile = null;
+  pendingDropTarget = null;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────

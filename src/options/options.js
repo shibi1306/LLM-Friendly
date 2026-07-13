@@ -171,6 +171,7 @@ function populateLangSelect() {
 function loadUI() {
   document.getElementById('subfolderInput').value = settings.outputSubfolder || 'LLM Friendly';
   document.getElementById('chkAutoConvert').checked = !!settings.autoConvert;
+  document.getElementById('chkInterceptFiles').checked = settings.interceptFiles !== false;
   document.getElementById('chkOcrEnabled').checked = settings.ocrEnabled !== false;
   // OCR language
   populateLangSelect();
@@ -194,6 +195,7 @@ async function loadHistoryCount() {
 async function save() {
   const subfolder = document.getElementById('subfolderInput').value.trim() || 'LLM Friendly';
   const autoConvert = document.getElementById('chkAutoConvert').checked;
+  const interceptFiles = document.getElementById('chkInterceptFiles').checked;
   const ocrEnabled = document.getElementById('chkOcrEnabled').checked;
   const ocrLanguage = document.getElementById('ocrLangSelect').value;
   const historyLimit = parseInt(document.getElementById('historyLimit').value, 10);
@@ -209,6 +211,7 @@ async function save() {
     ...settings,
     outputSubfolder: subfolder,
     autoConvert,
+    interceptFiles,
     ocrEnabled,
     ocrLanguage,
     enabledSites,
