@@ -16,13 +16,17 @@ Many users regularly upload PDFs, images, spreadsheets, presentations, and other
 
 ## Features
 
-- **One‑click conversion** - drop a file, click **Convert**, get Markdown instantly.
-- **Auto‑convert** (optional) - start conversion automatically when a file is attached or pasted.
-- **Insert / Copy / Save** - insert generated Markdown into the chat input, copy to clipboard, or download as `.md`.
-- **History** - locally stored conversion history (never leaves your browser).
-- **OCR support** - images processed with Tesseract.js before Markdown conversion.
-- **Custom sites** - enable the conversion prompt on any website of your choice.
-- **Privacy‑first** - all conversion runs on local device. No data is sent to external servers.
+- **One‑click conversion** — drop a file, click **Convert**, get Markdown instantly.
+- **Auto‑convert** (optional) — start conversion automatically when a file is attached or pasted.
+- **Insert / Copy / Save** — insert generated Markdown into the chat input, copy to clipboard, or download as `.md`.
+- **Upload intercept** — intercept files before they reach the chat and offer to convert them first. Optionally disable to let files upload while still offering conversion.
+- **ZIP file support** — extract ZIP archives, identify and convert all supported files inside. Insert individual files or all at once with one click.
+- **OCR for embedded images** — extract and recognise text from images inside PDF, DOCX, PPTX, and XLSX files before Markdown conversion.
+- **Selectable OCR language** — choose from 30+ Tesseract language packs (Arabic, Chinese, French, German, Hindi, Japanese, Korean, Spanish, and more).
+- **Dark & Light mode** — choose between light, dark, or system-following theme in the extension settings.
+- **History** — locally stored conversion history (never leaves your browser) with configurable item limit.
+- **Custom sites** — enable the conversion prompt on any website of your choice.
+- **Privacy‑first** — all conversion runs on your local device. No data is sent to external servers.
 
 ---
 
@@ -89,9 +93,15 @@ Click the extension icon in the toolbar to open the popup. Here you can drag‑o
 
 Open the extension **Options** (via the popup ⚙️ or right‑click → Options) to configure:
 
-- **Download folder** — pick a custom subfolder inside `~/Downloads/`.
-- **Auto‑convert** — skip the prompt and start conversion automatically.
-- **Custom sites** — enable the conversion prompt on any website of your choice.
+- **Theme** — choose **Light**, **Dark**, or **System** (follows your OS preference).
+- **Download folder** — set a custom subfolder inside `~/Downloads/` for saved `.md` files.
+- **Enabled sites** — toggle the extension on/off for individual chat platforms (ChatGPT, Claude, Copilot, Poe, DeepSeek, Grok, Perplexity).
+- **Custom sites** — add any website where you want the conversion prompt to appear.
+- **Auto‑convert** — skip the prompt and start conversion automatically when a file is attached.
+- **Intercept file uploads** — choose whether to intercept files before they reach the chat (on) or let them upload while still offering conversion (off).
+- **OCR for embedded images** — enable or disable text extraction from images inside PDF, DOCX, PPTX, and XLSX files.
+- **OCR language** — select from 30+ Tesseract language packs for image text recognition (English is bundled; other languages download on first use).
+- **History limit** — set the maximum number of conversions to keep in local history.
 
 ![Settings — General](screenshots/settings-1.png)
 
@@ -105,20 +115,18 @@ You can also manage your conversion **history**, set the maximum number of items
 
 | Issue | Description | Work‑around / Status |
 |-------|-------------|----------------------|
-| **Safari / Firefox builds** | No packaged `.xpi` or safari web‑extension yet. | See *Future Work* below. |
+| **Safari / Firefox builds** | No packaged `.xpi` or Safari web extension yet. | See *Future Work* below. |
 | **Very large files** | Multi‑hundred‑MB PDFs/DOCX can take noticeable time. | Split files or accept modest delay. |
 | **Complex layouts** | Multi‑column tables, merged cells, or intricate formatting may lose layout. | Output focuses on readable text; manual tweaks may be needed. |
-| **OCR language** | Tesseract.js defaults to English; non‑English images may need language packs. | Future work - add language selector. |
+| **ZIP depth** | Only one level of ZIP extraction is supported (nested ZIPs inside a ZIP are ignored). | Extract nested archives manually before attaching. |
 
 ---
 
 ## Future Work
 
-- **Safari & Firefox extensions** - adapt manifest and build scripts for those stores. publish to Mozilla Add‑ons and Apple App Store (via Safari Web Export).
-- **Deep OCR integration** - run OCR on images **inside** DOCX, XLSX, PPTX, and PDF before feeding extracted text to Markitdown, enabling searchable Markdown from scanned documents.
-- **User‑selectable OCR language** - expose Tesseract language packs in the Options page.
-- **Service‑worker robustness** - improve handling of extension updates and contextual invalidation to reduce “Extension context invalidated” errors.
-- **Automated tests** - add Jest/WebDriverCI tests for converters and UI.
+- **Safari & Firefox extensions** — adapt manifest and build scripts for those stores. Publish to Mozilla Add‑ons and the App Store (via Safari Web Extension).
+- **Service‑worker robustness** — improve handling of extension updates and context invalidation to reduce “Extension context invalidated” errors.
+- **Automated tests** — add Jest / WebDriverIO tests for converters and UI.
 
 ---
 
