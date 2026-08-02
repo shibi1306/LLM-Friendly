@@ -13,6 +13,7 @@
  */
 
 import { unzipSync } from 'fflate';
+import { readFileArrayBuffer } from '../utils/file-bytes.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -125,7 +126,7 @@ async function extractMediaDataUrls(arrayBuffer, mediaPrefix) {
  * @param {Array<{dataUrl: string, filename: string}>} images
  * @returns {Promise<string[]>} - OCR text blocks
  */
-async function ocrAllImagesSequential(images) {
+async function ocrAllImagesSequential(images, ocrHandler) {
   const results = [];
   const browser = globalThis.browser;
 
@@ -136,14 +137,16 @@ async function ocrAllImagesSequential(images) {
     let ocrResponse = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const response = await withTimeout(
-          browser.runtime.sendMessage({
-            type: 'CONVERT_IMAGE_BACKGROUND',
-            dataUrl,
-            fileName: syntheticName,
-          }),
-          120000
-        );
+        const response = ocrHandler
+          ? await ocrHandler({ dataUrl, fileName: syntheticName })
+          : await withTimeout(
+            browser.runtime.sendMessage({
+              type: 'CONVERT_IMAGE_BACKGROUND',
+              dataUrl,
+              fileName: syntheticName,
+            }),
+            120000
+          );
 
         if (response?.markdown) {
           ocrResponse = response.markdown;
@@ -234,8 +237,8 @@ function replaceDataUrlImages(markdown) {
  * @param {string} mediaPrefix  - ZIP media directory prefix
  * @returns {Promise<string>}   - Augmented Markdown
  */
-export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix, enableOCR = true) {
-  const arrayBuffer = await file.arrayBuffer();
+export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix, enableOCR = true, options = {}) {
+  const arrayBuffer = await readFileArrayBuffer(file);
 
   // 1. Extract images from ZIP media directory (sorted by numeric ID)
   const images = await extractMediaDataUrls(arrayBuffer, mediaPrefix);
@@ -276,7 +279,7 @@ export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix, ena
     const needed = Math.min(images.length, placeholderMatches.length);
     const targetImages = images.slice(0, needed);
 
-    const ocrBlocks = await ocrAllImagesSequential(targetImages);
+    const ocrBlocks = await ocrAllImagesSequential(targetImages, options.ocrHandler);
 
     let result = cleanMarkdown;
 
@@ -292,7 +295,7 @@ export async function augmentOfficeMarkdown(file, baseMarkdown, mediaPrefix, ena
     return result;
   } else {
     // ── PPTX / XLSX: append at end (no position info) ───────────────────
-    const ocrBlocks = await ocrAllImagesSequential(images);
+    const ocrBlocks = await ocrAllImagesSequential(images, options.ocrHandler);
 
     if (ocrBlocks.length === 0) {
       return baseMarkdown;

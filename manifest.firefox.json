@@ -1,0 +1,95 @@
+{
+  "manifest_version": 2,
+  "name": "LLM Friendly",
+  "version": "2.0.1",
+  "description": "Transform documents into AI-friendly Markdown directly within supported AI chat websites.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "browser_action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "LLM Friendly"
+  },
+  "background": {
+    "page": "background.html",
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://copilot.microsoft.com/*",
+        "https://www.bing.com/chat*",
+        "https://chat.mistral.ai/*",
+        "https://mistral.ai/*",
+        "https://poe.com/*",
+        "https://chat.deepseek.com/*",
+        "https://aistudio.google.com/*",
+        "https://grok.com/*",
+        "https://x.com/i/grok*",
+        "https://huggingface.co/chat/*",
+        "https://perplexity.ai/*",
+        "https://www.perplexity.ai/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "storage",
+    "downloads",
+    "activeTab",
+    "tabs",
+    "scripting",
+    "alarms",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://claude.ai/*",
+    "https://gemini.google.com/*",
+    "https://copilot.microsoft.com/*",
+    "https://www.bing.com/*",
+    "https://chat.mistral.ai/*",
+    "https://mistral.ai/*",
+    "https://poe.com/*",
+    "https://chat.deepseek.com/*",
+    "https://aistudio.google.com/*",
+    "https://grok.com/*",
+    "https://x.com/*",
+    "https://huggingface.co/*",
+    "https://perplexity.ai/*",
+    "https://www.perplexity.ai/*"
+  ],
+  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://tessdata.projectnaptha.com https://cdn.jsdelivr.net",
+  "web_accessible_resources": [
+    "pdf.worker.js",
+    "tesseract-worker.min.js",
+    "tesseract-core.wasm.js",
+    "page-insert-runner.js"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "dev.shibi1306@gmail.com",
+      "strict_min_version": "102.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

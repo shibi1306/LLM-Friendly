@@ -1,13 +1,17 @@
 import '../polyfill.js';
+import { ensureOffscreenDocument, closeOffscreenDocument, hasOffscreenAPI } from '../platform.js';
+import { createConverterBridge } from './converter-bridge.js';
+
+const converterBridge = createConverterBridge({ hasOffscreenAPI });
 
 /**
- * LLM Friendly — Production service worker
+ * LLM Friendly — Production background script
  *
  * Design principles:
  * 1. Never crash from unhandled rejections
- * 2. Gracefully handle Chrome's idle-termination cycle
+ * 2. Gracefully handle browser's idle-termination cycle
  * 3. All message handlers wrapped in error boundaries
- * 4. Offscreen document lifecycle managed with retry
+ * 4. Offscreen document lifecycle managed with retry (Chrome) / direct execution (Firefox)
  * 5. Storage operations retried on transient failure
  */
 
@@ -39,20 +43,16 @@ const DEFAULT_SETTINGS = {
 
 function startKeepalive() {
   try {
-    if (chrome.alarms) {
-      chrome.alarms.create('keepalive', { periodInMinutes: 0.2 }); // ~12s
+    if (browser.alarms) {
+      browser.alarms.create('keepalive', { periodInMinutes: 0.2 }); // ~12s
     }
   } catch (e) {
     console.warn('[LLM Friendly] Could not create keepalive alarm:', e.message);
   }
 }
 
-// Ensure keepalive starts as soon as the worker boots
-startKeepalive();
-
-// Secondary keepalive: self-pinging loop that keeps the SW alive even in
-// Brave, which terminates service workers more aggressively than Chrome.
-// This catches Brave's aggressive idle detection when alarms alone struggle.
+// Chrome MV3 service workers terminate when idle — keepalive is required there.
+// Firefox MV2 uses a persistent background page (background.html).
 function startKeepaliveLoop() {
   let timer = null;
   let running = true;
@@ -60,7 +60,6 @@ function startKeepaliveLoop() {
   async function ping() {
     if (!running) return;
     try {
-      // Lightweight storage read — keeps the SW alive
       await browser.storage.local.get('keepalive_ping');
     } catch {
       // SW might be shutting down; that's fine
@@ -76,11 +75,16 @@ function startKeepaliveLoop() {
     stop: () => {
       running = false;
       if (timer) clearTimeout(timer);
-    }
+    },
   };
 }
 
-const keepaliveLoop = startKeepaliveLoop();
+// Keepalive for Chrome service workers AND Firefox (in case the browser
+// treats the background as an event page / unloads it when idle).
+startKeepalive();
+if (hasOffscreenAPI()) {
+  startKeepaliveLoop();
+}
 
 // ── Error-safe storage helpers ──────────────────────────────────────────
 
@@ -140,6 +144,10 @@ async function saveSettings(settings) {
 // ── Custom site content scripts ─────────────────────────────────────────
 
 async function registerCustomSites(customSites) {
+  if (!browser.scripting?.registerContentScripts) {
+    return;
+  }
+
   try {
     // Unregister old custom scripts
     const registered = await browser.scripting.getRegisteredContentScripts();
@@ -167,64 +175,89 @@ async function registerCustomSites(customSites) {
 }
 
 // ── Offscreen document (for Tesseract.js OCR) ───────────────────────────
+// Uses chrome.offscreen on Chrome MV3. On Firefox MV2, Tesseract runs
+// directly in the background page (has full Worker/WebAssembly access).
+// Platform abstraction is in src/platform.js
 
-let creatingOffscreen = null;
+// ── PDF conversion in background (Firefox only) ─────────────────────────
+// Firefox content scripts have Xray wrappers that block ReadableStream
+// construction (Bug 1757836). Running PDF.js in the background page
+// (no Xray restrictions) avoids the error entirely.
+// Chrome continues to convert PDFs in the content script directly.
+//
+// Dynamic import ensures the converter modules (including pdfjs-dist)
+// are only loaded when needed — never in Chrome service workers.
 
-async function setupOffscreenDocument(path) {
-  // Fast path: document already exists
+// Firefox: delegate to the converter extension page (converter.html).
+async function handleFileConversionInBackground(message) {
   try {
-    if (await chrome.offscreen.hasDocument()) return;
-  } catch {
-    // hasDocument may throw if context was just invalidated
-  }
-
-  // Dedup concurrent creation requests
-  if (creatingOffscreen) {
-    try {
-      await creatingOffscreen;
-    } catch {
-      // Previous creation failed; continue to retry
+    return await converterBridge.convertFile(message);
+  } catch (err) {
+    if (err?.name === 'AbortError' || /cancel/i.test(err?.message || '')) {
+      return { error: 'Conversion cancelled' };
     }
-    // Check if a concurrent call succeeded
-    try {
-      if (await chrome.offscreen.hasDocument()) return;
-    } catch {
-      // Ignore
-    }
-  }
-
-  creatingOffscreen = createOffscreenWithRetry(path);
-  try {
-    await creatingOffscreen;
-  } finally {
-    creatingOffscreen = null;
+    console.error('[LLM Friendly] File conversion failed:', err.message);
+    return { error: err.message || 'File conversion failed' };
   }
 }
 
-async function createOffscreenWithRetry(path, maxAttempts = 3) {
-  let lastError;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      // Close any stale document first to avoid "only one offscreen document" errors
-      try {
-        await chrome.offscreen.closeDocument();
-      } catch {
-        // No document to close; that's fine
-      }
+async function handlePdfConversionInBackground(message) {
+  return handleFileConversionInBackground(message);
+}
 
-      await chrome.offscreen.createDocument({
-        url: path,
-        reasons: ['WORKERS'],
-        justification: 'Run Tesseract.js Web Worker for OCR',
-      });
-      return;
-    } catch (err) {
-      lastError = err;
-      console.warn(`[LLM Friendly] Offscreen document creation attempt ${attempt}/${maxAttempts} failed:`, err.message);
-      if (attempt < maxAttempts) await sleep(300 * attempt);
-    }
+async function handleZipConversionInBackground(message) {
+  const response = await handleFileConversionInBackground(message);
+  if (response.result) return response;
+  if (response.markdown) {
+    return { error: 'Expected zip archive result' };
   }
-  throw lastError || new Error('Failed to create offscreen document');
+  return response;
+}
+
+// ── Insert files in page MAIN world (Firefox) ───────────────────────────
+// Content scripts are isolated from the page on Firefox (Xray). Running the
+// same paste logic as Chrome inside the page MAIN world lets chat sites see
+// the attached File objects.
+
+async function insertInMainWorld(message, sender) {
+  const tabId = sender.tab?.id;
+  if (!tabId) return { success: false, error: 'No tab id' };
+
+  const payload = {
+    mode: message.mode || 'single',
+    content: message.content,
+    fileName: message.fileName,
+    mimeType: message.mimeType,
+    selector: message.selector,
+    files: message.files,
+  };
+
+  async function runInWorld(world) {
+    const base = { target: { tabId } };
+    const setPayload = {
+      ...base,
+      func: (p) => { window.__LLM_FRIENDLY_INSERT__ = p; },
+      args: [payload],
+    };
+    const runScript = {
+      ...base,
+      files: ['page-insert-runner.js'],
+    };
+    if (world) {
+      setPayload.world = world;
+      runScript.world = world;
+    }
+    await browser.scripting.executeScript(setPayload);
+    await browser.scripting.executeScript(runScript);
+  }
+
+  try {
+    await runInWorld('MAIN');
+    return { success: true };
+  } catch (err) {
+    console.warn('[LLM Friendly] MAIN world insert failed:', err.message);
+    return { success: false, error: err.message };
+  }
 }
 
 // ── Message router ──────────────────────────────────────────────────────
@@ -249,14 +282,27 @@ const messageHandlers = {
   LANG_DOWNLOAD_PROGRESS: (message) => {
     return storageSet({ _lang_download_progress: { stage: message.stage, progress: message.progress } });
   },
+  CONVERT_PDF: (message) => handlePdfConversionInBackground(message),
+  CONVERT_ZIP: (message) => handleZipConversionInBackground(message),
+  CONVERT_FILE: (message) => handleFileConversionInBackground(message),
+  CANCEL_CONVERT: (message) => {
+    converterBridge.cancel(message.conversionId);
+    return { success: true };
+  },
+  INSERT_IN_MAIN_WORLD: insertInMainWorld,
+  PING: () => ({ ok: true }),
 };
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const handler = messageHandlers[message.type];
-  if (!handler) return false; // Not our message
+  // Handled by converter.html — must not fall through to the router below.
+  if (message.type === 'RUN_CONVERT_FILE' || message.type === 'CONVERTER_READY') {
+    return false;
+  }
 
-  // Wrap every handler in an error boundary so a single failure never
-  // crashes the service worker or breaks other listeners.
+  const handler = messageHandlers[message.type];
+  if (!handler) return false;
+
+  // return true + sendResponse is required for Firefox MV2 background pages.
   Promise.resolve()
     .then(() => handler(message, sender))
     .then(result => sendResponse(result ?? { success: true }))
@@ -265,7 +311,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: err.message || 'Unknown error' });
     });
 
-  return true; // Keep channel open for async response
+  return true;
 });
 
 // ── OCR handler with full lifecycle management ──────────────────────────
@@ -273,16 +319,28 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 async function handleImageOCR(message) {
   let lastError = null;
 
-  // Fetch the user's OCR language setting from storage
   const settings = await getSettings();
   const language = message.language || settings.ocrLanguage || 'eng';
 
+  // Firefox: OCR runs via converter iframe (never load Tesseract into background)
+  if (!hasOffscreenAPI()) {
+    try {
+      return await converterBridge.runOcr({
+        dataUrl: message.dataUrl,
+        fileName: message.fileName,
+        language,
+      });
+    } catch (err) {
+      return { error: err.message || 'OCR failed' };
+    }
+  }
+
+  // Chrome: offscreen document flow
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      await setupOffscreenDocument('offscreen.html');
+      await ensureOffscreenDocument('offscreen.html');
 
-      // Forward to the offscreen document
-      const response = await chrome.runtime.sendMessage({
+      const response = await browser.runtime.sendMessage({
         type: 'OFFSCREEN_OCR',
         dataUrl: message.dataUrl,
         fileName: message.fileName,
@@ -296,10 +354,8 @@ async function handleImageOCR(message) {
       lastError = err;
       console.warn(`[LLM Friendly] OCR attempt ${attempt}/2 failed:`, err.message);
       if (attempt === 1) {
-        // Wait a moment, then try again (offscreen doc may need cleanup)
         await sleep(500);
-        // Force close the offscreen doc so it gets recreated fresh
-        try { await chrome.offscreen.closeDocument(); } catch {}
+        await closeOffscreenDocument();
       }
     }
   }
@@ -310,13 +366,22 @@ async function handleImageOCR(message) {
 // ── Language pack download ──────────────────────────────────────
 
 async function downloadLangPack({ language }) {
+  if (!hasOffscreenAPI()) {
+    try {
+      return await converterBridge.downloadLangPack({ language });
+    } catch (err) {
+      return { error: err.message || 'Language download failed' };
+    }
+  }
+
+  // Chrome: offscreen document flow
   let lastError = null;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      await setupOffscreenDocument('offscreen.html');
+      await ensureOffscreenDocument('offscreen.html');
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await browser.runtime.sendMessage({
         type: 'OFFSCREEN_DOWNLOAD_LANG',
         language,
       });
@@ -329,7 +394,7 @@ async function downloadLangPack({ language }) {
       console.warn(`[LLM Friendly] Language download attempt ${attempt}/2 failed:`, err.message);
       if (attempt === 1) {
         await sleep(500);
-        try { await chrome.offscreen.closeDocument(); } catch {}
+        await closeOffscreenDocument();
       }
     }
   }
@@ -382,23 +447,33 @@ async function downloadFile({ content, fileName, subfolder }) {
   const folder = subfolder || settings.outputSubfolder || 'LLM Friendly';
   const safeName = fileName.replace(/[<>:"/\\|?*]/g, '_');
 
-  // Use data URL since Blob/URL.createObjectURL is not available in service workers
-  const dataUrl = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(content);
+  // Firefox MV2 background pages have DOM APIs; Chrome MV3 service workers do not.
+  let url;
+  let revokeAfter = false;
+  if (!hasOffscreenAPI()) {
+    const blob = new Blob([content], { type: 'text/markdown' });
+    url = URL.createObjectURL(blob);
+    revokeAfter = true;
+  } else {
+    url = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(content);
+  }
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const downloadId = await browser.downloads.download({
-        url: dataUrl,
+        url,
         filename: `${folder}/${safeName}`,
         saveAs: false,
         conflictAction: 'uniquify',
       });
+      if (revokeAfter) URL.revokeObjectURL(url);
       return { success: true, downloadId };
     } catch (err) {
       if (attempt < 3 && err.message?.includes('context invalidated')) {
         await sleep(200);
         continue;
       }
+      if (revokeAfter) URL.revokeObjectURL(url);
       throw err;
     }
   }
@@ -406,22 +481,31 @@ async function downloadFile({ content, fileName, subfolder }) {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────
 
-// On install: register custom sites
+// On install: register custom sites. Do NOT mount the converter iframe here —
+// loading the heavy converter stack at startup was crashing the background page.
 browser.runtime.onInstalled.addListener(async () => {
-  console.log('[LLM Friendly] Service worker installed');
-  const settings = await getSettings();
-  if (settings.customSites?.length > 0) {
-    await registerCustomSites(settings.customSites);
+  console.log('[LLM Friendly] Extension installed');
+  try {
+    const settings = await getSettings();
+    if (settings.customSites?.length > 0) {
+      await registerCustomSites(settings.customSites);
+    }
+  } catch (err) {
+    console.warn('[LLM Friendly] onInstalled setup failed:', err.message);
   }
   startKeepalive();
 });
 
 // On browser start: re-register custom sites, start keepalive
 browser.runtime.onStartup.addListener(async () => {
-  console.log('[LLM Friendly] Service worker started');
-  const settings = await getSettings();
-  if (settings.customSites?.length > 0) {
-    await registerCustomSites(settings.customSites);
+  console.log('[LLM Friendly] Extension started');
+  try {
+    const settings = await getSettings();
+    if (settings.customSites?.length > 0) {
+      await registerCustomSites(settings.customSites);
+    }
+  } catch (err) {
+    console.warn('[LLM Friendly] onStartup setup failed:', err.message);
   }
   startKeepalive();
 });
@@ -432,8 +516,8 @@ browser.runtime.onSuspend?.addListener(() => {
 });
 
 // Keepalive alarm handler — lightweight ping to prevent idle termination
-if (chrome.alarms) {
-  chrome.alarms.onAlarm.addListener((alarm) => {
+if (browser.alarms) {
+  browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'keepalive') {
       // Perform a lightweight operation so the SW has active work
       browser.storage.local.get('keepalive_ping').catch(() => {});
@@ -447,10 +531,8 @@ if (chrome.alarms) {
 // special here — just accept the connection and let it stay open.
 browser.runtime.onConnect.addListener((port) => {
   if (port.name === 'cs-keepalive') {
-    // Port stays open, preventing SW idle termination.
-    // When the tab closes, the port disconnects automatically.
-    port.onDisconnect.addListener(() => {
-      // Nothing to clean up — the port just served as a keepalive.
-    });
+    port.onDisconnect.addListener(() => {});
   }
 });
+
+console.log('[LLM Friendly] Background ready');

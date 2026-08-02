@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LLM Friendly",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Transform documents into AI-friendly Markdown directly within supported AI chat websites.",
   "icons": {
     "16": "icons/icon16.png",
@@ -57,7 +57,8 @@
       "resources": [
         "pdf.worker.js",
         "tesseract-worker.min.js",
-        "tesseract-core.wasm.js"
+        "tesseract-core.wasm.js",
+        "page-insert-runner.js"
       ],
       "matches": ["<all_urls>"]
     }

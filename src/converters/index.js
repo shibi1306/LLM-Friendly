@@ -26,21 +26,27 @@ export function getSupportedExtensions() {
 }
 
 export async function convertFile(file, options = {}) {
+  if (options.signal?.aborted) {
+    const err = new Error('Conversion cancelled');
+    err.name = 'AbortError';
+    throw err;
+  }
+
   const enableOCR = options.enableOCR !== false; // default true
   const ext = file.name.toLowerCase().split('.').pop();
   switch (ext) {
     case 'pdf':
-      return augmentPDF(file, enableOCR);
+      return augmentPDF(file, enableOCR, options);
     case 'docx':
     case 'doc':
-      return augmentOfficeMarkdown(file, await convertDOCX(file), 'word/media/', enableOCR);
+      return augmentOfficeMarkdown(file, await convertDOCX(file), 'word/media/', enableOCR, options);
     case 'xlsx':
     case 'xls':
     case 'csv':
-      return augmentOfficeMarkdown(file, await convertXLSX(file), 'xl/media/', enableOCR);
+      return augmentOfficeMarkdown(file, await convertXLSX(file), 'xl/media/', enableOCR, options);
     case 'pptx':
     case 'ppt':
-      return augmentOfficeMarkdown(file, await convertPPTX(file), 'ppt/media/', enableOCR);
+      return augmentOfficeMarkdown(file, await convertPPTX(file), 'ppt/media/', enableOCR, options);
     case 'html':
     case 'htm':
       return convertHTML(file);
@@ -52,9 +58,9 @@ export async function convertFile(file, options = {}) {
     case 'gif':
     case 'webp':
     case 'bmp':
-      return convertImage(file);
+      return convertImage(file, options);
     case 'zip':
-      return convertZip(file);
+      return convertZip(file, options);
     default:
       return convertText(file);
   }

@@ -1,59 +1,67 @@
 # Browser Compatibility
 
-This extension is currently developed and tested for **Chrome** only. Safari support has not been tested or implemented yet.
+This extension supports **Chrome** (Manifest V3) and **Firefox** (Manifest V2). Safari support has not been tested yet.
 
-## Architecture (Chrome-focused)
+## Architecture
 
 ### API Layer
 - Uses `browser.*` API namespace (WebExtensions standard)
 - Chrome compatibility via lightweight polyfill in `src/polyfill.js`
-- **Note:** Safari support not yet tested
+- Firefox has native `browser.*` API support — polyfill is a no-op
+- Platform-specific code in `src/platform.js` handles Chrome's offscreen API vs Firefox's direct background execution
 
 ### Build System
-- **Webpack** builds distributions for Chrome/Chromium browsers
-- Chrome: `dist/` (manifest without any platform-specific fields)
-- **Note:** Safari build process not yet tested
+- **Webpack** builds distributions for each target
+- Chrome: `dist/` (Manifest V3)
+- Firefox: `dist-firefox/` (Manifest V2)
 
 ### Manifest
-- **Chrome/Edge/Brave:** Standard Manifest V3, no additional fields
-- **Note:** Safari manifest compatibility not yet tested
+- **Chrome/Edge/Brave:** Standard Manifest V3 (`manifest.json`)
+- **Firefox:** Manifest V2 (`manifest.firefox.json`) with `browser_specific_settings` for Gecko compatibility
 
-## Browser-Specific Features (Chrome-focused)
+## Browser-Specific Features
 
 ### File System Access API (Folder Picker)
 The "Browse" button in settings uses the File System Access API:
-- ✅ **Chrome/Edge/Brave:** Fully supported
-
-Fallback: Manual folder path input works on all browsers.
-- **Note:** Safari support not yet tested
+- ✅ **Chrome/Edge/Brave:** `window.showDirectoryPicker()` — fully supported
+- ❌ **Firefox:** Not available — manual folder path input is used instead
 
 ### Content Script Injection
 Dynamic content script registration for custom websites:
 - ✅ **Chrome/Edge/Brave:** `chrome.scripting.registerContentScripts()` (MV3)
-- **Note:** Safari support not yet tested
+- ✅ **Firefox:** `browser.scripting.registerContentScripts()` (requires `scripting` permission, Firefox 102+)
 
-### Background Service Worker
-- **Chrome/Edge/Brave:** Service worker (MV3 standard)
-- **Note:** Safari service worker implementation not yet tested
+### Background Script
+- **Chrome/Edge/Brave:** Service worker (MV3) with keepalive alarms and port connections to prevent idle termination
+- **Firefox:** Non-persistent background page (`persistent: false`, MV2) — no keepalive needed
+
+### OCR (Tesseract.js)
+- **Chrome/Edge/Brave:** Runs in an offscreen document via `chrome.offscreen.*` API
+- **Firefox:** Runs directly in the background page context, since Firefox MV2 background pages have full Worker and WebAssembly access
 
 ### PDF.js Worker
-- **Chrome/Edge/Brave:** Uses `pdf.worker.js` as a separate Web Worker.
-- **Note:** Safari support not yet tested
+- All browsers use `pdf.worker.js` as a separate Web Worker
 
-## Build Process (Chrome-focused)
+## Build Process
 
 ### Chrome/Chromium Browsers
 ```bash
 npm run build:chrome
 # Output: dist/
-# Package: npm run package:chrome → markitdown-chrome.zip
+# Package: npm run package:chrome → llm-friendly-chrome.zip
+```
+
+### Firefox
+```bash
+npm run build:firefox
+# Output: dist-firefox/
+# Package: npm run package:firefox → llm-friendly-firefox.zip
 ```
 
 ### Safari (macOS only)
 **Note:** Safari build process not yet tested
 ```bash
-# For future reference:
-npm run build:chrome  # Use Chrome build as base
+npm run build:chrome
 xcrun safari-web-extension-converter dist \
   --app-name "LLM Friendly" \
   --bundle-identifier com.markitdown.converter \
@@ -70,19 +78,24 @@ Then open the generated Xcode project and build.
 3. Enable Developer mode
 4. Load unpacked → select `dist/`
 
-### Safari
-**Note:** Safari testing not yet performed
-1. Convert using `xcrun safari-web-extension-converter`
-2. Open generated `.xcodeproj`
-3. Build and run in Xcode
-4. Enable in Safari → Preferences → Extensions
+### Firefox
+1. Build: `npm run build:firefox`
+2. Open `about:debugging#/runtime/this-firefox`
+3. Click "Load Temporary Add-on…"
+4. Select `dist-firefox/manifest.json`
 
 ## Distribution
 
 ### Chrome Web Store
-- Package: `markitdown-chrome.zip`
+- Package: `llm-friendly-chrome.zip`
 - Submit to: https://chrome.google.com/webstore/devconsole
 - Works for Chrome, Edge, Brave, and other Chromium browsers
+
+### Firefox Add-ons (AMO)
+- Package: `llm-friendly-firefox.zip`
+- Submit to: https://addons.mozilla.org/
+- Firefox review required (typically 1-7 days)
+- Requires `browser_specific_settings.gecko.id` in manifest
 
 ### Safari App Store
 **Note:** Safari App Store submission not yet tested
@@ -93,11 +106,10 @@ Then open the generated Xcode project and build.
 
 ## Known Limitations
 
-### Safari
-**Note:** Safari limitations not yet tested
-- **Requires Xcode for development:** Can't test without macOS and Xcode 13+
-- **App wrapper overhead:** Extension bundled in native macOS app (~1MB larger)
-- **Signing required for distribution:** Must be enrolled in Apple Developer Program
+### Firefox
+- **Folder picker not supported:** `window.showDirectoryPicker()` is Chrome-only. Type the folder name manually in settings.
+- **Scripting API:** Requires Firefox 102+. Custom site injection may not work on older versions.
+- **Download folder restrictions:** Can only save to Downloads folder + subfolder (browser security).
 
 ### Chrome/Chromium Browsers
 - **Download folder restrictions:** Can only save to Downloads folder + subfolder (browser security)
@@ -105,42 +117,48 @@ Then open the generated Xcode project and build.
 
 ## Permissions
 
-All browsers require the same permissions:
-
+### Chrome (Manifest V3)
 | Permission | Purpose | Privacy Impact |
 |------------|---------|----------------|
 | `storage` | Save settings and conversion history | Local only, never synced |
 | `downloads` | Save converted .md files | No data leaves browser |
 | `activeTab` | Get current tab URL for site detection | Only when user clicks extension |
-| `tabs` | Send settings updates to open tabs | No browsing history access |
 | `scripting` | Register content scripts on custom sites | Only on user-configured sites |
 | `offscreen` | Run OCR and other background jobs safely | No data leaves browser |
+| `alarms` | Keep service worker alive | No data access |
 
 **No host permissions:** Extension only runs on preset chat sites + user-configured custom sites.
+
+### Firefox (Manifest V2)
+| Permission | Purpose | Privacy Impact |
+|------------|---------|----------------|
+| `storage` | Save settings and conversion history | Local only, never synced |
+| `downloads` | Save converted .md files | No data leaves browser |
+| `activeTab` | Get current tab URL for site detection | Only when user clicks extension |
+| `tabs` | Send messages to content scripts | No browsing history access |
+| `scripting` | Register content scripts on custom sites | Only on user-configured sites |
+| `alarms` | Background task scheduling | No data access |
+
+**Host permissions:** Specific chat site URLs (for content script injection).
 
 ## Development Tips
 
 ### Watch Mode
 ```bash
 npm run dev          # Chrome (default)
+npm run dev:firefox  # Firefox
 ```
 
 Rebuilds on file changes. Reload extension in browser after rebuild.
 
 ### Debugging
 - **Chrome/Edge/Brave:** Right-click extension icon → Inspect popup / Inspect views: service worker
-- **Note:** Safari debugging not yet tested
-
-### Testing Across Browsers
-**Note:** Safari testing not yet performed
-1. Build version: `npm run build`
-2. Load `dist/` in Chrome
-3. Convert and load in Safari (if Xcode available)
+- **Firefox:** Open `about:debugging#/runtime/this-firefox` → Inspect
 
 ## Source Code Notes
 
 ### Using browser.* API
-All source files use `browser.*` instead of `chrome.*` to maintain potential future Safari compatibility:
+All source files use `browser.*` instead of `chrome.*` to maintain cross-browser compatibility:
 
 ```javascript
 // ✅ Correct (works everywhere - designed for cross-browser)
@@ -153,7 +171,16 @@ chrome.storage.local.get(...)
 ```
 
 The polyfill in `src/polyfill.js` maps `browser` to `chrome` on Chromium browsers automatically.
-**Note:** While the codebase is written with cross-browser compatibility in mind, Safari support has not yet been tested.
+On Firefox, `browser.*` is native — the polyfill is a no-op.
+
+### Platform Abstraction
+`src/platform.js` provides a unified interface for browser-specific features:
+
+- `ensureOffscreenDocument(path)` — creates offscreen document (Chrome); no-op (Firefox)
+- `closeOffscreenDocument()` — destroys the offscreen document (Chrome); no-op (Firefox)
+- `hasOffscreenAPI()` — check if offscreen API is available
+- `runOCRLocally(options)` — run Tesseract OCR directly (Firefox only)
+- `downloadLangPackLocally(options)` — download OCR language pack (Firefox only)
 
 ### Import Order
 Every entry point (`background.js`, `content.js`, `popup.js`, `options.js`) imports the polyfill first:
@@ -162,18 +189,6 @@ Every entry point (`background.js`, `content.js`, `popup.js`, `options.js`) impo
 import '../polyfill.js';  // MUST be first
 import { convertFile } from '../converters/index.js';
 ```
-
-## Future Enhancements
-
-### Potential Improvements
-- **Safari support:** Implement and test Safari compatibility (future work)
-- **Chrome Web Store submission:** .zip package ready for Google review
-- **Automated testing:** Cross-browser tests using WebDriver
-- **CI/CD pipeline:** Auto-build and package on git push
-
-### API Upgrades
-- **Declarative Net Request:** Replace `chrome.downloads` with more granular control
-- **Service Worker improvements:** Better memory usage and lifecycle management
 
 ## License & Attribution
 
@@ -185,4 +200,4 @@ This extension uses:
 - **pdfjs-dist** (Apache 2.0)
 - **Tesseract.js** (Apache 2.0)
 
-All libraries are compatible with Chrome Web Store and Safari App Store policies.
+All libraries are compatible with Chrome Web Store, Firefox Add-ons, and Safari App Store policies.

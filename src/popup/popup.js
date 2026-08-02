@@ -1,10 +1,14 @@
 import '../polyfill.js';
 import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
+import { isFirefox } from '../platform.js';
+import { convertViaBackground } from '../utils/firefox-convert.js';
 import './popup.css';
 
 let currentMd = null;
 let currentFileName = null;
 let currentZipResult = null;
+/** @type {{ id: string, abort: () => void } | null} */
+let activeConversion = null;
 
 // ── Retry helper ────────────────────────────────────────────────────────
 
@@ -87,6 +91,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('qSaveBtn').onclick = () => saveMd();
   document.getElementById('qInsertBtn').onclick = () => insertMd();
   document.getElementById('qInsertAllBtn').onclick = () => insertAllMd();
+  document.getElementById('convCancelBtn').onclick = () => cancelActiveConversion();
 });
 
 // ── Drop zone ────────────────────────────────────────────────────────
@@ -119,6 +124,22 @@ function setupFileInput() {
 
 // ── File conversion ──────────────────────────────────────────────────
 
+function isConversionCancelledError(err) {
+  return err?.name === 'AbortError' || /cancelled|canceled/i.test(err?.message || '');
+}
+
+function resetProgressUi() {
+  document.getElementById('convProgress').style.display = 'none';
+  document.getElementById('dropZone').style.display = 'block';
+}
+
+function cancelActiveConversion() {
+  if (!activeConversion) return;
+  activeConversion.abort();
+  activeConversion = null;
+  resetProgressUi();
+}
+
 async function handleFile(file) {
   if (!isSupported(file.name)) {
     alert(`Unsupported file type: .${file.name.split('.').pop()}`);
@@ -144,8 +165,34 @@ async function handleFile(file) {
   document.getElementById('convProgress').style.display = 'flex';
   document.getElementById('convFileName').textContent = `Converting ${file.name}…`;
 
+  if (activeConversion) {
+    activeConversion.abort();
+  }
+
+  const conversionId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const abortController = new AbortController();
+  activeConversion = {
+    id: conversionId,
+    abort: () => {
+      abortController.abort();
+      browser.runtime.sendMessage({ type: 'CANCEL_CONVERT', conversionId }).catch(() => {});
+    },
+  };
+
   try {
-    const result = await convertFile(file, { enableOCR: ocrEnabled });
+    const result = isFirefox()
+      ? await convertViaBackground(file, ocrEnabled, {
+        signal: abortController.signal,
+        conversionId,
+      })
+      : await convertFile(file, {
+        enableOCR: ocrEnabled,
+        signal: abortController.signal,
+      });
+
+    if (abortController.signal.aborted || activeConversion?.id !== conversionId) {
+      return;
+    }
 
     if (isZipArchive(result)) {
       // ── Zip archive with multiple sub-files ──
@@ -208,9 +255,17 @@ async function handleFile(file) {
 
     renderHistory();
   } catch (err) {
+    if (isConversionCancelledError(err) || abortController.signal.aborted) {
+      resetProgressUi();
+      return;
+    }
     document.getElementById('convProgress').style.display = 'none';
     document.getElementById('dropZone').style.display = 'block';
     alert(`Conversion failed: ${err.message}`);
+  } finally {
+    if (activeConversion?.id === conversionId) {
+      activeConversion = null;
+    }
   }
 }
 

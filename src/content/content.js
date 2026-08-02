@@ -1,5 +1,7 @@
 import '../polyfill.js';
 import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
+import { isFirefox } from '../platform.js';
+import { convertViaBackground } from '../utils/firefox-convert.js';
 import './content.css';
 
 // Chat input selectors per site
@@ -21,10 +23,154 @@ const SITE_INPUT_SELECTORS = {
   'perplexity.ai': 'div[contenteditable="true"], textarea',
 };
 
+function getChatInputSelector() {
+  return SITE_INPUT_SELECTORS[location.hostname] || '[contenteditable="true"], textarea';
+}
+
+function findChatInput() {
+  const selector = getChatInputSelector();
+  let input = document.activeElement;
+  if (
+    !input ||
+    input === document.body ||
+    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
+  ) {
+    input = document.querySelector(selector);
+  }
+  if (!input) return null;
+  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
+    input = input.closest('[contenteditable]');
+  }
+  return input;
+}
+
+/**
+ * Firefox fallback when MAIN-world injection is unavailable: build File and
+ * DataTransfer in the page realm via wrappedJSObject, then dispatch paste/drop.
+ */
+function attachMdAsFileWrapped(content, fileName) {
+  const pageWin = typeof window.wrappedJSObject !== 'undefined' ? window.wrappedJSObject : null;
+  if (!pageWin) return false;
+
+  const file = new pageWin.File([content], fileName, { type: 'text/markdown' });
+  const input = findChatInput();
+  if (!input) return false;
+  input.focus();
+
+  try {
+    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true });
+    ev.wrappedJSObject.clipboardData.items.add(file);
+    input.dispatchEvent(ev);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function insertInMainWorld(payload) {
+  try {
+    const res = await sendMessageWithRetry({ type: 'INSERT_IN_MAIN_WORLD', ...payload });
+    return res?.success === true;
+  } catch (err) {
+    console.warn('[LLM Friendly] insertInMainWorld failed:', err);
+    return false;
+  }
+}
+
+function pasteFilesOntoChatInput(files) {
+  const input = findChatInput();
+  if (!input) return false;
+
+  input.focus();
+  const dt = new DataTransfer();
+  const list = Array.isArray(files) ? files : [files];
+  for (const f of list) dt.items.add(f);
+
+  const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true });
+  const cd = ev.clipboardData;
+  if (cd) {
+    for (const f of list) cd.items.add(f);
+    input.dispatchEvent(ev);
+    return true;
+  }
+
+  input.dispatchEvent(new ClipboardEvent('paste', {
+    bubbles: true,
+    cancelable: true,
+    clipboardData: dt,
+  }));
+  return true;
+}
+
+function pasteFileOntoChatInput(file) {
+  return pasteFilesOntoChatInput([file]);
+}
+
+/** Chrome attachMdAsFile — paste for .md (avoids image-only inputs), else file input then paste. */
+function attachMdAsFileInContentScript(content, fileName) {
+  const file = new File([content], fileName, { type: 'text/markdown' });
+
+  // .md files: paste only (same effective behavior as Chrome when image input rejects the type)
+  return pasteFileOntoChatInput(file);
+}
+
+function attachOriginalFileInContentScript(file) {
+  return pasteFileOntoChatInput(file);
+}
+
+async function attachOriginalFileInPage(file) {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const b64 = btoa(binary);
+  const selector = getChatInputSelector();
+
+  if (await insertInMainWorld({
+    mode: 'blob',
+    content: b64,
+    fileName: file.name,
+    mimeType: file.type || 'application/octet-stream',
+    selector,
+  })) {
+    return true;
+  }
+
+  const pageWin = typeof window.wrappedJSObject !== 'undefined' ? window.wrappedJSObject : null;
+  if (!pageWin) return false;
+  const pageFile = new pageWin.File([buf], file.name, { type: file.type || 'application/octet-stream' });
+  const input = findChatInput();
+  if (!input) return false;
+  input.focus();
+  try {
+    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true });
+    ev.wrappedJSObject.clipboardData.items.add(pageFile);
+    input.dispatchEvent(ev);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function saveMarkdownDownload(content, fileName) {
+  const blob = new Blob([content], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const attachedInputs = new WeakSet();
 let convertedContent = null;
 let convertedFileName = null;
 let currentZipResult = null;
+/** @type {{ id: string, abort: () => void } | null} */
+let activeConversion = null;
 let currentSiteEnabled = true;
 let autoConvertEnabled = false;
 let interceptFilesEnabled = true;
@@ -636,8 +782,11 @@ function buildOverlay(file) {
       </div>
 
       <div class="mdit-body mdit-loading mdit-hidden">
-        <div class="mdit-spinner"></div>
-        <span>Converting ${esc(file.name)}…</span>
+        <div class="mdit-loading-row">
+          <div class="mdit-spinner"></div>
+          <span class="mdit-loading-text">Converting ${esc(file.name)}…</span>
+          <button type="button" class="mdit-cancel" title="Cancel">✕</button>
+        </div>
       </div>
 
       <div class="mdit-body mdit-result mdit-hidden">
@@ -695,6 +844,7 @@ function buildOverlay(file) {
   el.querySelector('.mdit-copy').onclick = () => doCopy(card);
   el.querySelector('.mdit-insert').onclick = () => doInsert(card);
   el.querySelector('.mdit-save').onclick = () => doSave(file, card);
+  el.querySelector('.mdit-cancel').onclick = () => cancelConversion(card);
   el.querySelector('.mdit-retry').onclick = () => {
     hide(card.querySelector('.mdit-error'));
     show(card.querySelector('.mdit-prompt'), 'block');
@@ -755,13 +905,66 @@ function startConversion(file) {
   runConversion(file, card);
 }
 
+function cancelConversion(card) {
+  if (activeConversion) {
+    activeConversion.abort();
+    activeConversion = null;
+  }
+
+  hide(card.querySelector('.mdit-loading'));
+  hide(card.querySelector('.mdit-result'));
+  hide(card.querySelector('.mdit-error'));
+
+  const prompt = card.querySelector('.mdit-prompt');
+  if (prompt) {
+    show(prompt, 'block');
+  } else {
+    removeOverlay();
+  }
+}
+
+function isConversionCancelledError(err) {
+  return err?.name === 'AbortError' || /cancelled|canceled/i.test(err?.message || '');
+}
+
 async function runConversion(file, card) {
   hide(card.querySelector('.mdit-prompt'));
+  hide(card.querySelector('.mdit-error'));
+  hide(card.querySelector('.mdit-result'));
   show(card.querySelector('.mdit-loading'), 'flex');
   currentZipResult = null;
 
+  if (activeConversion) {
+    activeConversion.abort();
+  }
+
+  const conversionId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const abortController = new AbortController();
+  activeConversion = {
+    id: conversionId,
+    abort: () => {
+      abortController.abort();
+      browser.runtime.sendMessage({ type: 'CANCEL_CONVERT', conversionId }).catch(() => {});
+    },
+  };
+
   try {
-    const result = await convertFile(file, { enableOCR: ocrEnabled });
+    let result;
+
+    if (isFirefox()) {
+      result = await convertViaBackground(file, ocrEnabled, {
+        signal: abortController.signal,
+        conversionId,
+      });
+    } else {
+      result = await convertFile(file, {
+        enableOCR: ocrEnabled,
+        signal: abortController.signal,
+      });
+    }
+
+    if (abortController.signal.aborted) return;
+    if (activeConversion?.id !== conversionId) return;
 
     if (isZipArchive(result)) {
       // ── Zip archive result: show sub-file selector ──
@@ -861,10 +1064,21 @@ async function runConversion(file, card) {
       root.dataset.hideTimer = setTimeout(() => removeOverlay(), 10000);
     }
   } catch (err) {
+    if (isConversionCancelledError(err) || abortController.signal.aborted) {
+      // UI already updated by cancelConversion, or quiet cancel
+      hide(card.querySelector('.mdit-loading'));
+      const prompt = card.querySelector('.mdit-prompt');
+      if (prompt) show(prompt, 'block');
+      return;
+    }
     hide(card.querySelector('.mdit-loading'));
     const errEl = card.querySelector('.mdit-error');
     show(errEl, 'flex');
     errEl.querySelector('.mdit-err-msg').textContent = `❌ ${err.message || 'Conversion failed'}`;
+  } finally {
+    if (activeConversion?.id === conversionId) {
+      activeConversion = null;
+    }
   }
 }
 
@@ -921,57 +1135,15 @@ function doCopy(card) {
  * and other sites that check event.isTrusted).
  */
 function attachMdAsFile(content, fileName) {
-  const file = new File([content], fileName, { type: 'text/markdown' });
-
-  // Strategy 1: Find the page's file input and set the file programmatically
-  const fileInput = document.querySelector('input[type="file"]');
-  if (fileInput) {
-    try {
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype, 'files'
-      ).set;
-      nativeSetter.call(fileInput, dt.files);
-      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-      fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
-    } catch (e) {
-      // Fall through to paste approach
-    }
+  if (!isFirefox()) {
+    return Promise.resolve(attachMdAsFileInContentScript(content, fileName));
   }
 
-  // Strategy 2: Dispatching a synthetic paste event (works on some sites
-  // that accept .md files via paste, like ChatGPT)
-  const hostname = location.hostname;
-  const selector = SITE_INPUT_SELECTORS[hostname] || '[contenteditable="true"], textarea';
-
-  let input = document.activeElement;
-  if (
-    !input ||
-    input === document.body ||
-    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
-  ) {
-    input = document.querySelector(selector);
-  }
-
-  if (!input) return false;
-
-  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
-    input = input.closest('[contenteditable]');
-  }
-
-  input.focus();
-
-  const dt = new DataTransfer();
-  dt.items.add(file);
-  const ev = new ClipboardEvent('paste', {
-    bubbles: true,
-    cancelable: true,
-    clipboardData: dt,
-  });
-  input.dispatchEvent(ev);
-  return true;
+  return (async () => {
+    const selector = getChatInputSelector();
+    if (await insertInMainWorld({ content, fileName, selector })) return true;
+    return attachMdAsFileWrapped(content, fileName);
+  })();
 }
 
 /**
@@ -981,50 +1153,45 @@ function attachMdAsFile(content, fileName) {
  * site's own change handler and cause "already uploaded" errors (ChatGPT).
  */
 function attachOriginalFile(file) {
-  const hostname = location.hostname;
-  const selector = SITE_INPUT_SELECTORS[hostname] || '[contenteditable="true"], textarea';
-
-  let input = document.activeElement;
-  if (
-    !input ||
-    input === document.body ||
-    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
-  ) {
-    input = document.querySelector(selector);
+  if (isFirefox()) {
+    attachOriginalFileInPage(file).then(ok => {
+      if (ok) {
+        console.log('[LLM Friendly] Original file attached via paste:', file.name);
+      } else {
+        console.warn('[LLM Friendly] attachOriginalFile: could not attach', file.name);
+      }
+    }).catch(err => {
+      console.warn('[LLM Friendly] attachOriginalFile failed:', err);
+    });
+    return true;
   }
 
-  if (!input) {
+  const ok = attachOriginalFileInContentScript(file);
+  if (ok) {
+    console.log('[LLM Friendly] Original file attached via paste:', file.name);
+  } else {
     console.warn('[LLM Friendly] attachOriginalFile: no chat input found');
-    return false;
   }
-
-  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
-    input = input.closest('[contenteditable]');
-  }
-
-  input.focus();
-
-  const dt = new DataTransfer();
-  dt.items.add(file);
-  const ev = new ClipboardEvent('paste', {
-    bubbles: true,
-    cancelable: true,
-    clipboardData: dt,
-  });
-  input.dispatchEvent(ev);
-  console.log('[LLM Friendly] Original file attached via paste:', file.name);
-  return true;
+  return ok;
 }
 
 function doInsert(card) {
-  if (!convertedContent || !convertedFileName) return;
-
-  const ok = attachMdAsFile(convertedContent, convertedFileName);
-  if (!ok) {
-    fallbackToClipboard(card);
-  } else {
-    flashBtn(card.querySelector('.mdit-insert'), '✅ Attached!', '📎 Insert');
+  if (!convertedContent || !convertedFileName) {
+    console.warn('[LLM Friendly] Insert skipped: no converted content');
+    flashBtn(card.querySelector('.mdit-insert'), '❌ No content', '📎 Insert');
+    return;
   }
+
+  attachMdAsFile(convertedContent, convertedFileName).then(ok => {
+    if (!ok) {
+      fallbackToClipboard(card);
+    } else {
+      flashBtn(card.querySelector('.mdit-insert'), '✅ Attached!', '📎 Insert');
+    }
+  }).catch(err => {
+    console.error('[LLM Friendly] Insert failed:', err);
+    fallbackToClipboard(card);
+  });
 }
 
 function fallbackToClipboard(card) {
@@ -1042,83 +1209,79 @@ function doInsertAll(zipResult, card) {
   const subFiles = zipResult.subFiles.filter(sf => sf.success !== false);
   if (subFiles.length === 0) return;
 
+  if (isFirefox()) {
+    insertInMainWorld({
+      mode: 'multi',
+      files: subFiles.map(sf => ({ fileName: sf.fileName, markdown: sf.markdown })),
+      selector: getChatInputSelector(),
+    }).then(ok => {
+      if (ok) {
+        flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${subFiles.length} files attached!`, '📎 Insert All');
+      } else {
+        const combined = subFiles.map(sf => sf.markdown).join('\n\n---\n\n');
+        navigator.clipboard.writeText(combined).then(() => {
+          flashBtn(card.querySelector('.mdit-insert-all'), '📋 Copied!', '📎 Insert All');
+        });
+      }
+    });
+    return;
+  }
+
   const files = subFiles.map(sf =>
     new File([sf.markdown], sf.fileName, { type: 'text/markdown' })
   );
 
-  // Strategy 1: Set multiple files on the file input element
-  const fileInput = document.querySelector('input[type="file"]');
-  if (fileInput) {
-    try {
-      const dt = new DataTransfer();
-      files.forEach(f => dt.items.add(f));
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype, 'files'
-      ).set;
-      nativeSetter.call(fileInput, dt.files);
-      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-      fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-      flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${files.length} files attached!`, '📎 Insert All');
-      return;
-    } catch (e) {
-      // Fall through to paste approach
-    }
-  }
-
-  // Strategy 2: Single paste event with all files
-  const hostname = location.hostname;
-  const selector = SITE_INPUT_SELECTORS[hostname] || '[contenteditable="true"], textarea';
-  let input = document.activeElement;
-  if (
-    !input ||
-    input === document.body ||
-    (!input.matches('textarea, input, [contenteditable]') && !input.closest('[contenteditable]'))
-  ) {
-    input = document.querySelector(selector);
-  }
-  if (!input) {
-    // Fallback: copy combined text to clipboard
-    const combined = files.map(f => f.markdown).join('\n\n---\n\n');
-    navigator.clipboard.writeText(combined).then(() => {
-      flashBtn(card.querySelector('.mdit-insert-all'), '📋 Copied!', '📎 Insert All');
-    });
+  if (pasteFilesOntoChatInput(files)) {
+    flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${files.length} files attached!`, '📎 Insert All');
     return;
   }
-  if (!input.hasAttribute('contenteditable') && input.closest('[contenteditable]')) {
-    input = input.closest('[contenteditable]');
-  }
 
-  input.focus();
-  const dt = new DataTransfer();
-  files.forEach(f => dt.items.add(f));
-  const ev = new ClipboardEvent('paste', {
-    bubbles: true,
-    cancelable: true,
-    clipboardData: dt,
+  const combined = subFiles.map(sf => sf.markdown).join('\n\n---\n\n');
+  navigator.clipboard.writeText(combined).then(() => {
+    flashBtn(card.querySelector('.mdit-insert-all'), '📋 Copied!', '📎 Insert All');
   });
-  input.dispatchEvent(ev);
-  flashBtn(card.querySelector('.mdit-insert-all'), `✅ ${files.length} files attached!`, '📎 Insert All');
 }
 
 async function doSave(file, card) {
-  if (!convertedContent) return;
-  const mdName = file.name.replace(/\.[^.]+$/, '') + '.md';
+  if (!convertedContent) {
+    console.warn('[LLM Friendly] Save skipped: no converted content');
+    flashBtn(card.querySelector('.mdit-save'), '❌ No content', '💾 Save .md');
+    return;
+  }
+
+  const mdName = convertedFileName || file.name.replace(/\.[^.]+$/, '') + '.md';
+  const saveBtn = card.querySelector('.mdit-save');
 
   try {
+    // Firefox: download directly from the content script. The MV2 event
+    // page can miss sendResponse, and data URLs are unreliable for large files.
+    if (isFirefox()) {
+      saveMarkdownDownload(convertedContent, mdName);
+      flashBtn(saveBtn, '✅ Saved!', '💾 Save .md');
+      return;
+    }
+
     const res = await sendMessageWithRetry({
       type: 'DOWNLOAD_FILE',
       content: convertedContent,
       fileName: mdName,
     });
     if (res?.success) {
-      flashBtn(card.querySelector('.mdit-save'), '✅ Saved!', '💾 Save .md');
+      flashBtn(saveBtn, '✅ Saved!', '💾 Save .md');
+      return;
     }
+    throw new Error(res?.error || 'Download failed');
   } catch (err) {
     if (err.message?.includes('Extension context invalidated') || err.message?.includes('context invalidated')) {
       showContextError(card);
-    } else {
-      console.error('[LLM Friendly] Save failed:', err);
-      flashBtn(card.querySelector('.mdit-save'), '❌ Failed', '💾 Save .md');
+      return;
+    }
+    console.error('[LLM Friendly] Save failed:', err);
+    try {
+      saveMarkdownDownload(convertedContent, mdName);
+      flashBtn(saveBtn, '✅ Saved!', '💾 Save .md');
+    } catch {
+      flashBtn(saveBtn, '❌ Failed', '💾 Save .md');
     }
   }
 }
@@ -1250,11 +1413,9 @@ async function getSettings() {
 browser.runtime.onMessage.addListener((message) => {
   if (message.type === 'INSERT_TEXT' && message.text) {
     if (message.fileName) {
-      // Attach as a .md file
-      const ok = attachMdAsFile(message.text, message.fileName);
-      if (!ok) {
-        navigator.clipboard.writeText(message.text);
-      }
+      attachMdAsFile(message.text, message.fileName).then(ok => {
+        if (!ok) navigator.clipboard.writeText(message.text);
+      });
     } else {
       // Backward-compatible: insert text directly
       const hostname = location.hostname;

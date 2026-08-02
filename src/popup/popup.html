@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=380, initial-scale=1.0">
   <title>LLM Friendly</title>
   <link rel="stylesheet" href="popup.css">
+  <style>html, body { width: 380px !important; max-width: 380px !important; overflow-x: hidden !important; }</style>
 </head>
 <body>
   <div class="popup">
@@ -32,8 +33,11 @@
       </div>
 
       <div class="conv-progress" id="convProgress" style="display:none">
-        <div class="mini-spinner"></div>
-        <span id="convFileName">Converting…</span>
+        <div class="conv-progress-main">
+          <div class="mini-spinner"></div>
+          <span id="convFileName">Converting…</span>
+          <button type="button" class="icon-cancel" id="convCancelBtn" title="Cancel">✕</button>
+        </div>
       </div>
 
       <div class="conv-result" id="convResult" style="display:none">

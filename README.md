@@ -6,6 +6,8 @@
 
 Convert PDF, DOCX, XLSX, PPTX, HTML, CSV, plain text, JSON and image files to Markdown directly inside AI‑chat websites.
 
+**Supported browsers:** Chrome, Edge, Brave (Manifest V3) and **Firefox** (Manifest V2). Safari is not available yet.
+
 ---
 
 ## About
@@ -47,17 +49,54 @@ Install the extension directly from the Chrome Web Store:
 2. Find **LLM Friendly** in the list.
 3. Click the **pin** 📌 icon next to it so it stays visible in your toolbar.
 
+### 2. Firefox
 
-### 2. Manual (development / unpacked version)
+Firefox is fully supported (same features as Chrome, including OCR, ZIP archives, insert/save, and settings).
+
+- **Mozilla Add-ons (AMO):** submit or install from [addons.mozilla.org](https://addons.mozilla.org/) when the listing is live.
+- **Temporary load (development):** build with `npm run build:firefox`, then open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `dist-firefox/manifest.json`.
+
+More browser-specific notes live in [BROWSERS.md](BROWSERS.md).
+
+---
+
+## Building from source
+
+Requires **Node.js** and npm.
 
 ```bash
-# Clone the repo (if you haven’t)
-git clone https://github.com/shibi1306/llm‑friendly‑extension.git
-cd llm‑friendly‑extension
+git clone https://github.com/shibi1306/LLM-Friendly.git
+cd LLM-Friendly
 npm install
-npm run build          # produces ./dist
-# Load unpacked:
-#   Chrome/Edge/Brave → chrome://extensions → Enable “Developer mode” → Load unpacked → select ./dist
+```
+
+### Chrome / Edge / Brave (Manifest V3)
+
+```bash
+npm run build:chrome
+# Output: ./dist
+# Zip for the Chrome Web Store:
+npm run package:chrome   # → llm-friendly-chrome.zip
+```
+
+Load unpacked: open `chrome://extensions` (or `edge://extensions`) → enable **Developer mode** → **Load unpacked** → select `./dist`.
+
+### Firefox (Manifest V2)
+
+```bash
+npm run build:firefox
+# Output: ./dist-firefox
+# Zip for Mozilla Add-ons:
+npm run package:firefox  # → llm-friendly-firefox.zip
+```
+
+Load temporarily: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → `dist-firefox/manifest.json`.
+
+### Development (watch mode)
+
+```bash
+npm run dev           # Chrome build, watches for changes
+npm run dev:firefox   # Firefox build, watches for changes
 ```
 
 ---
@@ -115,7 +154,8 @@ You can also manage your conversion **history**, set the maximum number of items
 
 | Issue | Description | Work‑around / Status |
 |-------|-------------|----------------------|
-| **Safari / Firefox builds** | No packaged `.xpi` or Safari web extension yet. | See *Future Work* below. |
+| **Safari** | No Safari web extension / App Store build yet. | See *Future Work* below. |
+| **Firefox folder picker** | `showDirectoryPicker()` is Chrome-only. | Type a Downloads subfolder name in settings. |
 | **Very large files** | Multi‑hundred‑MB PDFs/DOCX can take noticeable time. | Split files or accept modest delay. |
 | **Complex layouts** | Multi‑column tables, merged cells, or intricate formatting may lose layout. | Output focuses on readable text; manual tweaks may be needed. |
 | **ZIP depth** | Only one level of ZIP extraction is supported (nested ZIPs inside a ZIP are ignored). | Extract nested archives manually before attaching. |
@@ -124,8 +164,8 @@ You can also manage your conversion **history**, set the maximum number of items
 
 ## Future Work
 
-- **Safari & Firefox extensions** — adapt manifest and build scripts for those stores. Publish to Mozilla Add‑ons and the App Store (via Safari Web Extension).
-- **Service‑worker robustness** — improve handling of extension updates and context invalidation to reduce “Extension context invalidated” errors.
+- **Safari extension** — adapt the build for Safari Web Extension and publish via the App Store.
+- **Service‑worker robustness** — improve handling of extension updates and context invalidation to reduce “Extension context invalidated” errors on Chromium.
 - **Automated tests** — add Jest / WebDriverIO tests for converters and UI.
 
 ---
