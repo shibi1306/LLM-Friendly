@@ -16,14 +16,29 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-body {
-  width: 400px;
+html {
+  width: 380px;
+  max-width: 380px;
   overflow-x: hidden;
+}
+
+body {
+  width: 380px;
+  min-width: 380px;
+  max-width: 380px;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Inter', sans-serif;
   font-size: 13px;
   color: var(--text);
   background: var(--surface);
-  min-height: 200px;
+  min-height: 420px;
+}
+
+.popup {
+  width: 380px;
+  max-width: 380px;
+  overflow-x: hidden;
 }
 
 /* ── Header ────────────────────────────────── */
@@ -40,6 +55,12 @@ body {
   display: flex;
   align-items: center;
   gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.header-brand > div {
+  min-width: 0;
 }
 
 .brand-logo {
@@ -47,12 +68,16 @@ body {
   height: 26px;
   border-radius: 6px;
   object-fit: contain;
+  flex-shrink: 0;
 }
 
 .brand-name {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .brand-sub {
@@ -82,6 +107,12 @@ body {
 .section {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
+  overflow-x: hidden;
+}
+
+/* Keep Quick Convert area height stable across drop / progress / result */
+.section:first-of-type {
+  min-height: 168px;
 }
 
 .section-history {
@@ -157,9 +188,62 @@ body {
 .conv-progress {
   display: flex;
   align-items: center;
-  gap: 10px;
   padding: 12px 0;
   color: var(--text2);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.conv-progress-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* width:0 + flex:1 stops long filenames from expanding the Firefox popup */
+#convFileName,
+.conv-progress-main span {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+
+.icon-cancel {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+
+.icon-cancel:hover {
+  background: #f3f0f8;
+  color: var(--red);
+}
+
+[data-theme="dark"] .icon-cancel:hover {
+  background: #1f1f1f;
 }
 
 .mini-spinner {
@@ -179,33 +263,51 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 11px 13px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .result-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 9px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .result-ok {
   font-weight: 700;
   color: var(--green);
   font-size: 13px;
+  flex-shrink: 0;
 }
 
 .result-file {
   font-size: 11px;
   color: var(--text2);
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
+  text-align: right;
+  scrollbar-width: thin;
 }
 
 .result-btns {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.result-btns .btn {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 0;
 }
 
 /* ── Buttons ────────────────────────────────── */
@@ -214,7 +316,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 8px 14px;
+  padding: 12px 14px;
+  min-height: 40px;
   border: none;
   border-radius: 8px;
   font-size: 12px;
@@ -253,11 +356,12 @@ body {
 
 .btn-secondary:active { transform: translateY(0); }
 
-/* Slightly taller for quick-convert result buttons */
-.result-btns .btn { padding: 9px 14px; }
+/* Taller quick-convert result buttons */
+.result-btns .btn { padding: 13px 14px; min-height: 42px; }
 
 .btn-xs {
-  padding: 7px 10px;
+  padding: 9px 12px;
+  min-height: 34px;
   font-size: 11.5px;
   border-radius: 7px;
 }
@@ -282,6 +386,8 @@ body {
   border-bottom: 1px solid var(--border);
   transition: background 0.12s;
   color: var(--text);
+  min-width: 0;
+  gap: 8px;
 }
 
 .zip-file-item:last-child {
@@ -302,10 +408,13 @@ body {
 }
 
 .zip-file-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
+  scrollbar-width: thin;
 }
 
 .zip-file-words {
@@ -444,17 +553,21 @@ body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 3px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .hist-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
-  max-width: 280px;
+  scrollbar-width: thin;
 }
 
 .del-btn {

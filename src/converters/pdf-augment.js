@@ -13,6 +13,7 @@
 
 import * as pdfjsLib from 'pdfjs-dist/build/pdf.js';
 import { convertPDF } from './pdf.js';
+import { configurePdfWorker } from './pdf-worker-config.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -43,19 +44,7 @@ if (OPS) {
   for (const [k, v] of Object.entries(OPS)) OPS_NAME[v] = k;
 }
 
-// ── Worker helper (mirrors the pattern in pdf.js) ──────────────────────────
-
-let workerConfigured = false;
-
-function configurePdfWorker() {
-  if (workerConfigured) return;
-  try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = browser.runtime.getURL('pdf.worker.js');
-  } catch {
-    // May be undefined in test environments; ignore.
-  }
-  workerConfigured = true;
-}
+// ── Worker helper (shared with pdf.js) ───────────────────────────────────
 
 // ── CTM tracking helpers ───────────────────────────────────────────────────
 
@@ -672,7 +661,7 @@ async function extractImagesWithContext(arrayBuffer) {
  * @param {Array} imagesWithContext - Array from extractImagesWithContext
  * @returns {Promise<Array<{pageNum: number, imageIndex: number, beforeText: string, afterText: string, ocrText: string}>>}
  */
-async function ocrAllImagesSequential(imagesWithContext) {
+async function ocrAllImagesSequential(imagesWithContext, ocrHandler) {
   const results = [];
 
   for (let idx = 0; idx < imagesWithContext.length; idx++) {
@@ -690,14 +679,16 @@ async function ocrAllImagesSequential(imagesWithContext) {
     let ocrResponse = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const response = await withTimeout(
-          browser.runtime.sendMessage({
-            type: 'CONVERT_IMAGE_BACKGROUND',
-            dataUrl,
-            fileName: syntheticName,
-          }),
-          120000 // 2-minute timeout (same as image.js)
-        );
+        const response = ocrHandler
+          ? await ocrHandler({ dataUrl, fileName: syntheticName })
+          : await withTimeout(
+            browser.runtime.sendMessage({
+              type: 'CONVERT_IMAGE_BACKGROUND',
+              dataUrl,
+              fileName: syntheticName,
+            }),
+            120000 // 2-minute timeout (same as image.js)
+          );
 
         if (response?.markdown) {
           ocrResponse = response.markdown;
@@ -1001,7 +992,7 @@ function findPageSections(md) {
  * @param {File} file - The PDF file to process
  * @returns {Promise<string>} Augmented Markdown
  */
-export async function augmentPDF(file, enableOCR = true) {
+export async function augmentPDF(file, enableOCR = true, options = {}) {
   console.time('[LLM Friendly] PDF augmentation');
 
   // Step 1: Generate base Markdown (unchanged pipeline)
@@ -1039,7 +1030,7 @@ export async function augmentPDF(file, enableOCR = true) {
   // Step 3: OCR all images (sequentially)
   let ocrResults;
   try {
-    ocrResults = await ocrAllImagesSequential(imagesWithContext);
+    ocrResults = await ocrAllImagesSequential(imagesWithContext, options.ocrHandler);
   } catch (err) {
     // OCR failed entirely — return base Markdown
     console.warn('[LLM Friendly] OCR pipeline failed:', err.message);

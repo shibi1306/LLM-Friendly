@@ -5,6 +5,8 @@ const webpack = require('webpack');
 
 module.exports = (env, argv) => {
   const isDev = argv.mode === 'development';
+  const target = env?.target || 'chrome'; // 'chrome' (MV3) or 'firefox' (MV2)
+  const outputDir = target === 'firefox' ? 'dist-firefox' : 'dist';
 
   return {
     entry: {
@@ -13,11 +15,28 @@ module.exports = (env, argv) => {
       popup: './src/popup/popup.js',
       options: './src/options/options.js',
       offscreen: './src/offscreen/offscreen.js',
+      ...(target === 'firefox' ? { converter: './src/converter/converter.js' } : {}),
     },
     output: {
-      path: path.resolve(__dirname, 'dist'),
+      path: path.resolve(__dirname, outputDir),
       filename: '[name].js',
       clean: true,
+      // Prevent webpack runtime from emitting `new Function("return this")()`,
+      // which Firefox extension CSP blocks (background page never starts).
+      globalObject: 'globalThis',
+      // Fixed publicPath — webpack's auto-detect only accepts http(s) script URLs
+      // and can throw on moz-extension:// backgrounds.
+      publicPath: '',
+      environment: {
+        arrowFunction: true,
+        const: true,
+        destructuring: true,
+        forOf: true,
+        optionalChaining: true,
+        templateLiteral: true,
+        dynamicImport: true,
+        globalThis: true,
+      },
     },
     module: {
       rules: [
@@ -53,29 +72,65 @@ module.exports = (env, argv) => {
         path.resolve(__dirname, 'src/patched-tesseract/defaultOptions.js')
       ),
       new MiniCssExtractPlugin({ filename: '[name].css' }),
+      // Strip any remaining CSP-unsafe Function constructors from emitted assets
+      // (webpack runtime / dependencies can still inject them after loaders run).
+      {
+        apply(compiler) {
+          compiler.hooks.compilation.tap('StripNewFunctionCSP', (compilation) => {
+            compilation.hooks.processAssets.tap(
+              {
+                name: 'StripNewFunctionCSP',
+                stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_INLINE,
+              },
+              (assets) => {
+                for (const name of Object.keys(assets)) {
+                  if (!name.endsWith('.js')) continue;
+                  const asset = assets[name];
+                  const text = asset.source().toString();
+                  const next = text.replace(/new Function\(["']return this["']\)\(\)/g, 'globalThis');
+                  if (next !== text) {
+                    compilation.updateAsset(name, new webpack.sources.RawSource(next));
+                  }
+                }
+              }
+            );
+          });
+        },
+      },
       new CopyPlugin({
         patterns: [
-          { 
-            from: 'manifest.json', 
-            to: 'manifest.json',
-            transform: (content) => {
-              const manifest = JSON.parse(content);
-              
-              // Remove Firefox-specific fields
-              delete manifest.browser_specific_settings;
-              
-              // Chrome MV3 strictly forbids remote script-src, but we need wasm-unsafe-eval
-              if (manifest.content_security_policy && manifest.content_security_policy.extension_pages) {
-                manifest.content_security_policy.extension_pages = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://tessdata.projectnaptha.com https://cdn.jsdelivr.net";
+          target === 'firefox'
+            ? {
+                from: 'manifest.firefox.json',
+                to: 'manifest.json',
               }
-              
-              return JSON.stringify(manifest, null, 2);
-            }
-          },
+            : {
+                from: 'manifest.json',
+                to: 'manifest.json',
+                transform: (content) => {
+                  const manifest = JSON.parse(content);
+
+                  // Remove Firefox-specific fields
+                  delete manifest.browser_specific_settings;
+
+                  // Chrome MV3 strictly forbids remote script-src, but we need wasm-unsafe-eval
+                  if (manifest.content_security_policy && manifest.content_security_policy.extension_pages) {
+                    manifest.content_security_policy.extension_pages = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://tessdata.projectnaptha.com https://cdn.jsdelivr.net";
+                  }
+
+                  return JSON.stringify(manifest, null, 2);
+                }
+              },
           { from: 'icons', to: 'icons' },
           { from: 'src/popup/popup.html', to: 'popup.html' },
           { from: 'src/options/options.html', to: 'options.html' },
           { from: 'src/offscreen/offscreen.html', to: 'offscreen.html' },
+          ...(target === 'firefox'
+            ? [
+                { from: 'src/background/background.html', to: 'background.html' },
+                { from: 'src/converter/converter.html', to: 'converter.html' },
+              ]
+            : []),
           { from: 'src/polyfill.js', to: 'polyfill.js' },
           {
             from: 'node_modules/pdfjs-dist/build/pdf.worker.min.js',
@@ -100,6 +155,10 @@ module.exports = (env, argv) => {
           {
             from: 'eng.traineddata',
             to: 'traineddata/eng.traineddata',
+          },
+          {
+            from: 'src/content/page-insert-runner.js',
+            to: 'page-insert-runner.js',
           },
         ],
       }),

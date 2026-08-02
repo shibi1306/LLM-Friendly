@@ -1,15 +1,16 @@
 import * as XLSX from 'xlsx';
+import { readFileArrayBuffer, readFileUint8Array } from '../utils/file-bytes.js';
 
 export async function convertXLSX(file) {
   const ext = file.name.toLowerCase().split('.').pop();
-  const arrayBuffer = await file.arrayBuffer();
 
   let workbook;
   if (ext === 'csv') {
+    const arrayBuffer = await readFileArrayBuffer(file);
     const text = new TextDecoder().decode(arrayBuffer);
     workbook = XLSX.read(text, { type: 'string' });
   } else {
-    workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
+    workbook = XLSX.read(await readFileUint8Array(file), { type: 'array' });
   }
 
   const title = file.name.replace(/\.[^.]+$/, '');
