@@ -1,1 +1,0 @@
-"undefined"==typeof browser&&"undefined"!=typeof chrome&&(globalThis.browser=chrome);
