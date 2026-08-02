@@ -1,5 +1,6 @@
 import mammoth from 'mammoth';
 import TurndownService from 'turndown';
+import { readFileArrayBuffer } from '../utils/file-bytes.js';
 
 const turndown = new TurndownService({
   headingStyle: 'atx',
@@ -12,7 +13,7 @@ const turndown = new TurndownService({
 turndown.keep(['table', 'thead', 'tbody', 'tr', 'td', 'th']);
 
 export async function convertDOCX(file) {
-  const arrayBuffer = await file.arrayBuffer();
+  const arrayBuffer = await readFileArrayBuffer(file);
 
   // Let mammoth produce data URLs normally.
   // augmentOfficeMarkdown will strip them and replace with inline OCR results.

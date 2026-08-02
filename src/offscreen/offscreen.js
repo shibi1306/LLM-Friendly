@@ -93,7 +93,7 @@ async function handleLangDownload({ language }) {
       // Send progress to background service worker which writes to storage
       const progress = m.progress !== undefined ? Math.round(Math.min(m.progress, 1) * 100) : 0;
       const stage = m.status || 'downloading';
-      chrome.runtime.sendMessage({ type: 'LANG_DOWNLOAD_PROGRESS', stage, progress }).catch(() => {});
+      browser.runtime.sendMessage({ type: 'LANG_DOWNLOAD_PROGRESS', stage, progress }).catch(() => {});
       if (progress % 25 === 0 || stage.includes('loaded') || stage.includes('error')) {
         console.debug(`[LLM Friendly Offscreen] Lang download ${lang}: ${stage} ${progress}%`);
       }
@@ -107,7 +107,7 @@ async function handleLangDownload({ language }) {
   await worker.terminate();
 
   // Signal completion
-  chrome.runtime.sendMessage({
+  browser.runtime.sendMessage({
     type: 'LANG_DOWNLOAD_PROGRESS',
     stage: 'complete',
     progress: 100,

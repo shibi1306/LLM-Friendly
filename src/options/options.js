@@ -401,6 +401,16 @@ function removeCustomSite(idx) {
 }
 
 async function browseFolder() {
+  // Firefox does not support the File System Access API (showDirectoryPicker).
+  if (typeof window.showDirectoryPicker !== 'function') {
+    const status = document.getElementById('saveStatus');
+    status.textContent = 'ℹ️ Folder picker not available in this browser. Type the folder name manually.';
+    status.style.color = '#f59e0b';
+    status.classList.add('visible');
+    setTimeout(() => status.classList.remove('visible'), 4000);
+    return;
+  }
+
   try {
     // Use the File System Access API to pick a directory
     const dirHandle = await window.showDirectoryPicker({

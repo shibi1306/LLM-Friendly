@@ -8,9 +8,22 @@
  * - Provides clear error messages
  */
 
-export async function convertImage(file) {
-  // Convert file to a base64 Data URL to safely cross extension message boundaries
+/**
+ * @param {File} file
+ * @param {Object} [options]
+ * @param {(payload: { dataUrl: string, fileName: string }) => Promise<{ markdown?: string, error?: string }>} [options.ocrHandler]
+ *   Run OCR in-process (e.g. background page handling CONVERT_ZIP) instead of
+ *   messaging the background, which would deadlock nested onMessage handlers.
+ */
+export async function convertImage(file, options = {}) {
   const dataUrl = await readFileAsDataURL(file);
+
+  if (options.ocrHandler) {
+    const response = await options.ocrHandler({ dataUrl, fileName: file.name });
+    if (response?.markdown) return response.markdown;
+    if (response?.error) throw new Error(response.error);
+    throw new Error('Empty response from OCR');
+  }
 
   let lastError = null;
 
@@ -66,7 +79,7 @@ export async function convertImage(file) {
   throw new Error(`OCR failed: ${message}`);
 }
 
-function readFileAsDataURL(file) {
+export function readFileAsDataURL(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);

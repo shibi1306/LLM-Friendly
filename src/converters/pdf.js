@@ -1,19 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist/build/pdf.js';
-
-let workerConfigured = false;
-
-function configurePdfWorker() {
-  if (workerConfigured) return;
-
-  // Reference the bundled worker file as an extension resource.
-  // In Firefox content scripts, loading this as a Worker usually fails
-  // due to security policies, which causes PDF.js to automatically
-  // fall back to the 'fake worker' (main thread). We must set this
-  // to avoid the "No workerSrc specified" error.
-  pdfjsLib.GlobalWorkerOptions.workerSrc = browser.runtime.getURL('pdf.worker.js');
-
-  workerConfigured = true;
-}
+import { configurePdfWorker } from './pdf-worker-config.js';
 
 export async function convertPDF(file) {
   configurePdfWorker();

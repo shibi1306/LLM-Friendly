@@ -120,9 +120,47 @@
 .mdit-loading {
   display: flex;
   align-items: center;
-  gap: 11px;
   color: #7c6fa0;
   font-size: 13px;
+}
+
+.mdit-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mdit-loading-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdit-cancel {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #8b839e;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+
+.mdit-cancel:hover {
+  background: #f3f0f8;
+  color: #e03131;
 }
 
 .mdit-spinner {
@@ -364,8 +402,14 @@
 
 #mditdown-root.mdit-dark .mdit-prompt p    { color: #ffffff; }
 #mditdown-root.mdit-dark .mdit-meta        { color: #888888; }
-#mditdown-root.mdit-dark .mdit-loading     { color: #cccccc; }
-#mditdown-root.mdit-dark .mdit-spinner     { border-color: #333333; border-top-color: #7c3aed; }
+#mditdown-root.mdit-dark .mdit-cancel {
+  color: #9ca3af;
+}
+
+#mditdown-root.mdit-dark .mdit-cancel:hover {
+  background: #1f1f1f;
+  color: #fb7185;
+}
 
 #mditdown-root.mdit-dark .mdit-preview {
   background: #111111;

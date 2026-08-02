@@ -1,8 +1,8 @@
 import { unzipSync } from 'fflate';
+import { readFileUint8Array } from '../utils/file-bytes.js';
 
 export async function convertPPTX(file) {
-  const arrayBuffer = await file.arrayBuffer();
-  const uint8 = new Uint8Array(arrayBuffer);
+  const uint8 = await readFileUint8Array(file);
 
   let files;
   try {

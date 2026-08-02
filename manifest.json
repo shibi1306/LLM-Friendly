@@ -57,7 +57,8 @@
       "resources": [
         "pdf.worker.js",
         "tesseract-worker.min.js",
-        "tesseract-core.wasm.js"
+        "tesseract-core.wasm.js",
+        "page-insert-runner.js"
       ],
       "matches": ["<all_urls>"]
     }
