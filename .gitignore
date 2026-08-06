@@ -1,6 +1,10 @@
 node_modules/
+<<<<<<< HEAD
 dist/
 dist-firefox/
+=======
+dist*
+>>>>>>> c18fec5 (updated .gitignore)
 *.zip
 *.DS_Store
 MarkItDown\ Converter/
