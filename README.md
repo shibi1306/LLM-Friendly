@@ -36,11 +36,14 @@ Many users regularly upload PDFs, images, spreadsheets, presentations, and other
 
 ## Installation
 
+Install from your browser’s extension store:
+
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-LLM_Friendly-8A2BE2?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnjgalpphjobibhdnfgehdbjoblbbbfa?utm_source=item-share-cb)
+[![Firefox Add-ons](https://img.shields.io/badge/Firefox_Add--ons-LLM_Friendly-FF7139?logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/llm-friendly/)
+
 ### 1. Chrome Web Store
 
 Install the extension directly from the Chrome Web Store:
-
-[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-LLM_Friendly-8A2BE2?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnjgalpphjobibhdnfgehdbjoblbbbfa?utm_source=item-share-cb)
 
 **[LLM Friendly on the Chrome Web Store](https://chromewebstore.google.com/detail/pnjgalpphjobibhdnfgehdbjoblbbbfa?utm_source=item-share-cb)**
 
@@ -49,20 +52,13 @@ Install the extension directly from the Chrome Web Store:
 2. Find **LLM Friendly** in the list.
 3. Click the **pin** 📌 icon next to it so it stays visible in your toolbar.
 
-### 2. Firefox
+### 2. Firefox Add-ons
 
-Firefox is fully supported (same features as Chrome, including OCR, ZIP archives, insert/save, and settings).
+Install the extension from Mozilla Add-ons:
 
-- **Mozilla Add-ons (AMO):** submit or install from [addons.mozilla.org](https://addons.mozilla.org/) when the listing is live.
-- **Temporary load (development):** build with `npm run build:firefox`, then open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `dist-firefox/manifest.json`.
+**[LLM Friendly on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/llm-friendly/)**
 
-More browser-specific notes live in [BROWSERS.md](BROWSERS.md).
-
----
-
-## Building from source
-
-Requires **Node.js** and npm.
+### 3. Manual (development / unpacked version)
 
 ```bash
 git clone https://github.com/shibi1306/LLM-Friendly.git
