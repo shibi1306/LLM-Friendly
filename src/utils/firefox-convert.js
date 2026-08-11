@@ -90,9 +90,9 @@ export async function convertViaBackground(file, enableOCR, options = {}) {
     }
     throw new Error(response.error);
   }
-  // Zip archives arrive as { result: { _type: 'zip-archive', ... } }
+  // Zip / multi-file batches arrive as { result: { _type: 'zip-archive'|'multi-file', ... } }
   if (response?.result) return response.result;
-  if (response?._type === 'zip-archive') return response;
+  if (response?._type === 'zip-archive' || response?._type === 'multi-file') return response;
   if (response?.markdown !== undefined) return response.markdown;
   throw new Error('Empty response from background file conversion');
 }

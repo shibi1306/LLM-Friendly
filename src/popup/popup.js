@@ -1,5 +1,5 @@
 import '../polyfill.js';
-import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
+import { convertFile, convertFilesBatch, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
 import { isFirefox } from '../platform.js';
 import { convertViaBackground } from '../utils/firefox-convert.js';
 import './popup.css';
@@ -109,15 +109,15 @@ function setupDropZone() {
   zone.addEventListener('drop', e => {
     e.preventDefault();
     zone.classList.remove('drag-over');
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handleFile(file);
+    const files = Array.from(e.dataTransfer?.files || []).filter(f => isSupported(f.name));
+    if (files.length) handleFiles(files);
   });
 }
 
 function setupFileInput() {
   document.getElementById('fileInput').addEventListener('change', e => {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
+    const files = Array.from(e.target.files || []).filter(f => isSupported(f.name));
+    if (files.length) handleFiles(files);
     e.target.value = '';
   });
 }
@@ -141,8 +141,21 @@ function cancelActiveConversion() {
 }
 
 async function handleFile(file) {
-  if (!isSupported(file.name)) {
-    alert(`Unsupported file type: .${file.name.split('.').pop()}`);
+  return handleFiles([file]);
+}
+
+async function handleFiles(filesInput) {
+  const files = (Array.isArray(filesInput) ? filesInput : [filesInput])
+    .filter(f => f && isSupported(f.name));
+  if (files.length === 0) {
+    alert('Unsupported file type');
+    return;
+  }
+
+  const unsupported = (Array.isArray(filesInput) ? filesInput : [filesInput])
+    .filter(f => f && !isSupported(f.name));
+  if (unsupported.length && files.length === 0) {
+    alert(`Unsupported file type: .${unsupported[0].name.split('.').pop()}`);
     return;
   }
 
@@ -153,17 +166,22 @@ async function handleFile(file) {
     ocrEnabled = s.ocrEnabled !== false;
   } catch { /* use default */ }
 
+  const primary = files[0];
   currentMd = null;
-  currentFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+  currentFileName = files.length === 1
+    ? primary.name.replace(/\.[^.]+$/, '') + '.md'
+    : `${files.length}-files.md`;
   currentZipResult = null;
 
-  // Hide zip file list until we know this is a zip result
+  // Hide zip file list until we know this is a multi-file result
   document.getElementById('zipFileList').style.display = 'none';
 
   document.getElementById('dropZone').style.display = 'none';
   document.getElementById('convResult').style.display = 'none';
   document.getElementById('convProgress').style.display = 'flex';
-  document.getElementById('convFileName').textContent = `Converting ${file.name}…`;
+  document.getElementById('convFileName').textContent = files.length === 1
+    ? `Converting ${primary.name}…`
+    : `Converting ${files.length} files…`;
 
   if (activeConversion) {
     activeConversion.abort();
@@ -180,13 +198,22 @@ async function handleFile(file) {
   };
 
   try {
-    const result = isFirefox()
-      ? await convertViaBackground(file, ocrEnabled, {
-        signal: abortController.signal,
-        conversionId,
-      })
-      : await convertFile(file, {
-        enableOCR: ocrEnabled,
+    const convertOne = (file) => (
+      isFirefox()
+        ? convertViaBackground(file, ocrEnabled, {
+          signal: abortController.signal,
+          conversionId,
+        })
+        : convertFile(file, {
+          enableOCR: ocrEnabled,
+          signal: abortController.signal,
+        })
+    );
+
+    const result = files.length === 1
+      ? await convertOne(primary)
+      : await convertFilesBatch(files, {
+        convertOne,
         signal: abortController.signal,
       });
 
@@ -195,10 +222,10 @@ async function handleFile(file) {
     }
 
     if (isZipArchive(result)) {
-      // ── Zip archive with multiple sub-files ──
+      // ── Multi-file result (ZIP or batch) ──
       currentZipResult = result;
       currentMd = result.markdown;
-      currentFileName = result.archiveName.replace(/\.zip$/i, '') + '.md';
+      currentFileName = (result.archiveName || `${files.length}-files`).replace(/\.zip$/i, '') + '.md';
 
       document.getElementById('convProgress').style.display = 'none';
       document.getElementById('convResult').style.display = 'block';
@@ -219,7 +246,7 @@ async function handleFile(file) {
       sendMessageWithRetry({
         type: 'SAVE_CONVERTED',
         fileName: currentFileName,
-        sourceFileName: file.name,
+        sourceFileName: files.length === 1 ? primary.name : `${files.length} files`,
         markdown: result.markdown,
         sourceUrl: 'popup',
         isArchive: true,
@@ -247,7 +274,7 @@ async function handleFile(file) {
       sendMessageWithRetry({
         type: 'SAVE_CONVERTED',
         fileName: currentFileName,
-        sourceFileName: file.name,
+        sourceFileName: primary.name,
         markdown: result,
         sourceUrl: 'popup',
       }).then(() => renderHistory()).catch(() => {});

@@ -1,5 +1,5 @@
 import '../polyfill.js';
-import { convertFile, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
+import { convertFile, convertFilesBatch, isSupported, formatBytes, isZipArchive } from '../converters/index.js';
 import { isFirefox } from '../platform.js';
 import { convertViaBackground } from '../utils/firefox-convert.js';
 import './content.css';
@@ -180,15 +180,101 @@ let mutationObserver = null;
 let dragListenerAdded = false;
 let pasteListenerAdded = false;
 
-// Paste interception — store file+target so we can re-dispatch on skip
-let pendingPasteFile = null;
+// Paste interception — store files+target so we can re-dispatch on skip
+let pendingPasteFiles = [];
 let pendingPasteTarget = null;
 let isRedispatchingPaste = false; // guard to prevent intercepting our own synthetic event
 
-// Drop interception — store file+target so we can re-dispatch on skip
-let pendingDropFile = null;
+// Drop interception — store files+target so we can re-dispatch on skip
+let pendingDropFiles = [];
 let pendingDropTarget = null;
 let isRedispatchingDrop = false; // guard to prevent intercepting our own synthetic drop
+
+const IMAGE_EXT_BY_MIME = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+};
+
+function clearPendingFiles() {
+  pendingPasteFiles = [];
+  pendingPasteTarget = null;
+  pendingDropFiles = [];
+  pendingDropTarget = null;
+}
+
+function getPendingOriginalFiles() {
+  if (pendingPasteFiles.length) return pendingPasteFiles;
+  if (pendingDropFiles.length) return pendingDropFiles;
+  return [];
+}
+
+function normalizeIncomingFile(file) {
+  if (!file) return null;
+  let name = file.name || '';
+  if (!name || !name.includes('.')) {
+    const ext = IMAGE_EXT_BY_MIME[file.type] || 'bin';
+    name = `image.${ext}`;
+    return new File([file], name, { type: file.type || `image/${ext}`, lastModified: file.lastModified });
+  }
+  return file;
+}
+
+function uniquifyFileNames(files) {
+  const seen = new Map();
+  return files.map((file) => {
+    const original = file.name;
+    const count = (seen.get(original) || 0) + 1;
+    seen.set(original, count);
+    if (count === 1) return file;
+    const dot = original.lastIndexOf('.');
+    const base = dot > 0 ? original.slice(0, dot) : original;
+    const ext = dot > 0 ? original.slice(dot) : '';
+    return new File([file], `${base} (${count})${ext}`, {
+      type: file.type,
+      lastModified: file.lastModified,
+    });
+  });
+}
+
+function collectSupportedFiles(fileList) {
+  const raw = Array.from(fileList || [])
+    .map(normalizeIncomingFile)
+    .filter(f => f && isSupported(f.name));
+  return uniquifyFileNames(raw);
+}
+
+function collectSupportedClipboardFiles(items) {
+  const raw = [];
+  for (const item of items || []) {
+    if (item.kind !== 'file') continue;
+    const file = normalizeIncomingFile(item.getAsFile());
+    if (file && isSupported(file.name)) raw.push(file);
+  }
+  return uniquifyFileNames(raw);
+}
+
+function toFileList(filesOrFile) {
+  if (!filesOrFile) return [];
+  return Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile];
+}
+
+function filesPromptLabel(files) {
+  if (files.length === 1) return fileLabel(files[0].name);
+  return `${files.length} files`;
+}
+
+function filesDisplayName(files) {
+  if (files.length === 1) return files[0].name;
+  return `${files.length} files`;
+}
+
+function totalFilesSize(files) {
+  return files.reduce((sum, f) => sum + (f.size || 0), 0);
+}
 
 async function init() {
   console.log('[LLM Friendly] Initializing on', window.location.hostname);
@@ -263,10 +349,7 @@ async function handleSettingsUpdate(settings) {
   if (currentSiteEnabled && siteEnabled && !interceptFilesEnabled && wasIntercepting) {
     // Turned off — remove any pending prompt but keep listeners active
     removeOverlay();
-    pendingPasteFile = null;
-    pendingPasteTarget = null;
-    pendingDropFile = null;
-    pendingDropTarget = null;
+    clearPendingFiles();
   }
 }
 
@@ -390,13 +473,9 @@ async function onFileInputChange(e) {
     console.log('[LLM Friendly] Extension disabled for this site');
     return;
   }
-  const file = e.target.files?.[0];
-  if (!file) {
-    console.log('[LLM Friendly] No file selected');
-    return;
-  }
-  if (!isSupported(file.name)) {
-    console.log('[LLM Friendly] File type not supported:', file.name);
+  const files = collectSupportedFiles(e.target.files);
+  if (files.length === 0) {
+    console.log('[LLM Friendly] No supported files selected');
     return;
   }
 
@@ -404,26 +483,25 @@ async function onFileInputChange(e) {
     // Intercept mode: block the file from uploading, offer to convert first
     const input = e.target;
     input.value = '';
-    pendingDropFile = file;
+    pendingDropFiles = files;
     pendingDropTarget = input;
 
     if (autoConvertEnabled) {
-      console.log('[LLM Friendly] Auto-converting file:', file.name);
-      pendingDropFile = null;
-      pendingDropTarget = null;
-      startConversion(file);
+      console.log('[LLM Friendly] Auto-converting files:', files.map(f => f.name).join(', '));
+      clearPendingFiles();
+      startConversion(files);
     } else {
-      console.log('[LLM Friendly] Showing prompt for file:', file.name);
-      showPrompt(file, input);
+      console.log('[LLM Friendly] Showing prompt for files:', files.map(f => f.name).join(', '));
+      showPrompt(files, input);
     }
   } else {
     // Non-intercept mode: let the file upload to chat normally,
     // but still offer conversion as an option
-    console.log('[LLM Friendly] File uploading to chat (intercept disabled). Optionally converting:', file.name);
+    console.log('[LLM Friendly] Files uploading to chat (intercept disabled). Optionally converting:', files.map(f => f.name).join(', '));
     if (autoConvertEnabled) {
-      startConversion(file);
+      startConversion(files);
     } else {
-      showPromptFixed(file);
+      showPromptFixed(files);
     }
   }
 }
@@ -462,33 +540,32 @@ function setupDragDetection() {
   document.addEventListener('drop', e => {
     if (isRedispatchingDrop) return;
     if (!currentSiteEnabled) return;
-    const file = e.dataTransfer?.files?.[0];
-    if (!file || !isSupported(file.name)) return;
+    const files = collectSupportedFiles(e.dataTransfer?.files);
+    if (files.length === 0) return;
 
     if (interceptFilesEnabled) {
       // Intercept mode: block the drop, offer to convert first
-      console.log('[LLM Friendly] File dropped, intercepting:', file.name);
+      console.log('[LLM Friendly] Files dropped, intercepting:', files.map(f => f.name).join(', '));
       e.preventDefault();
       e.stopPropagation();
       cleanupDragOverlay();
 
-      pendingDropFile = file;
+      pendingDropFiles = files;
       pendingDropTarget = e.target || document.activeElement || document.body;
 
       if (autoConvertEnabled) {
-        pendingDropFile = null;
-        pendingDropTarget = null;
-        startConversion(file);
+        clearPendingFiles();
+        startConversion(files);
       } else {
-        showPromptFixed(file);
+        showPromptFixed(files);
       }
     } else {
       // Non-intercept mode: let the drop through, but still offer conversion
-      console.log('[LLM Friendly] File dropped (intercept disabled). Optionally converting:', file.name);
+      console.log('[LLM Friendly] Files dropped (intercept disabled). Optionally converting:', files.map(f => f.name).join(', '));
       if (autoConvertEnabled) {
-        startConversion(file);
+        startConversion(files);
       } else {
-        showPromptFixed(file);
+        showPromptFixed(files);
       }
     }
   }, { capture: true });
@@ -588,37 +665,31 @@ function setupPasteDetection() {
     const items = e.clipboardData?.items;
     if (!items) return;
 
-    for (const item of items) {
-      if (item.kind === 'file') {
-        const file = item.getAsFile();
-        if (file && isSupported(file.name)) {
-          console.log('[LLM Friendly] File pasted:', file.name);
+    const files = collectSupportedClipboardFiles(items);
+    if (files.length === 0) return;
 
-          if (interceptFilesEnabled) {
-            // Intercept mode: block the paste, offer to convert first
-            pendingPasteFile = file;
-            pendingPasteTarget = e.target || document.activeElement || document.body;
-            e.preventDefault();
-            e.stopImmediatePropagation();
+    console.log('[LLM Friendly] Files pasted:', files.map(f => f.name).join(', '));
 
-            if (autoConvertEnabled) {
-              pendingPasteFile = null;
-              pendingPasteTarget = null;
-              startConversion(file);
-            } else {
-              showPromptFixed(file);
-            }
-          } else {
-            // Non-intercept mode: let the paste through, but still offer conversion
-            console.log('[LLM Friendly] File pasted (intercept disabled). Optionally converting:', file.name);
-            if (autoConvertEnabled) {
-              startConversion(file);
-            } else {
-              showPromptFixed(file);
-            }
-          }
-          break;
-        }
+    if (interceptFilesEnabled) {
+      // Intercept mode: block the paste, offer to convert first
+      pendingPasteFiles = files;
+      pendingPasteTarget = e.target || document.activeElement || document.body;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      if (autoConvertEnabled) {
+        clearPendingFiles();
+        startConversion(files);
+      } else {
+        showPromptFixed(files);
+      }
+    } else {
+      // Non-intercept mode: let the paste through, but still offer conversion
+      console.log('[LLM Friendly] Files pasted (intercept disabled). Optionally converting:', files.map(f => f.name).join(', '));
+      if (autoConvertEnabled) {
+        startConversion(files);
+      } else {
+        showPromptFixed(files);
       }
     }
   }, { capture: true });
@@ -633,18 +704,19 @@ function setupPasteDetection() {
  */
 // ── Overlay ──────────────────────────────────────────────────────────
 
-function showPrompt(file, anchor) {
+function showPrompt(filesOrFile, anchor) {
+  const files = toFileList(filesOrFile);
   // Save pending state so the skip/convert buttons can re-dispatch
-  const savedPasteFile = pendingPasteFile;
+  const savedPasteFiles = pendingPasteFiles;
   const savedPasteTarget = pendingPasteTarget;
-  const savedDropFile = pendingDropFile;
+  const savedDropFiles = pendingDropFiles;
   const savedDropTarget = pendingDropTarget;
   removeOverlay();
-  pendingPasteFile = savedPasteFile;
+  pendingPasteFiles = savedPasteFiles;
   pendingPasteTarget = savedPasteTarget;
-  pendingDropFile = savedDropFile;
+  pendingDropFiles = savedDropFiles;
   pendingDropTarget = savedDropTarget;
-  const el = buildOverlay(file);
+  const el = buildOverlay(files);
   document.body.appendChild(el);
   applyThemeToOverlay();
 
@@ -703,18 +775,19 @@ function showPrompt(file, anchor) {
   el.style.right = `${right}px`;
 }
 
-function showPromptFixed(file) {
+function showPromptFixed(filesOrFile) {
+  const files = toFileList(filesOrFile);
   // Save pending state so the skip/convert buttons can re-dispatch
-  const savedPasteFile = pendingPasteFile;
+  const savedPasteFiles = pendingPasteFiles;
   const savedPasteTarget = pendingPasteTarget;
-  const savedDropFile = pendingDropFile;
+  const savedDropFiles = pendingDropFiles;
   const savedDropTarget = pendingDropTarget;
   removeOverlay();
-  pendingPasteFile = savedPasteFile;
+  pendingPasteFiles = savedPasteFiles;
   pendingPasteTarget = savedPasteTarget;
-  pendingDropFile = savedDropFile;
+  pendingDropFiles = savedDropFiles;
   pendingDropTarget = savedDropTarget;
-  const el = buildOverlay(file);
+  const el = buildOverlay(files);
   document.body.appendChild(el);
   applyThemeToOverlay();
 
@@ -751,7 +824,16 @@ function showPromptFixed(file) {
   el.style.right = `${right}px`;
 }
 
-function buildOverlay(file) {
+function buildOverlay(filesOrFile) {
+  const files = toFileList(filesOrFile);
+  const primary = files[0];
+  const displayName = filesDisplayName(files);
+  const promptLabel = filesPromptLabel(files);
+  const sizeLabel = formatBytes(totalFilesSize(files));
+  const loadingLabel = files.length === 1
+    ? `Converting ${esc(primary.name)}…`
+    : `Converting ${files.length} files…`;
+
   const el = document.createElement('div');
   el.id = 'mditdown-root';
 
@@ -761,16 +843,16 @@ function buildOverlay(file) {
 
         <div class="mdit-title">
           <strong>LLM Friendly</strong>
-          <span class="mdit-fname" title="${esc(file.name)}">${esc(file.name)}</span>
+          <span class="mdit-fname" title="${esc(displayName)}">${esc(displayName)}</span>
         </div>
       </div>
 
       <div class="mdit-body mdit-prompt">
         <div class="mdit-prompt-row">
           <div class="mdit-prompt-text">
-            <p>Convert <strong>${esc(fileLabel(file.name))}</strong> to Markdown?</p>
+            <p>Convert <strong>${esc(promptLabel)}</strong> to Markdown?</p>
             <div class="mdit-meta">
-              <span>📦 ${formatBytes(file.size)}</span>
+              <span>📦 ${sizeLabel}</span>
               <span>🕐 ${new Date().toLocaleTimeString()}</span>
             </div>
           </div>
@@ -784,7 +866,7 @@ function buildOverlay(file) {
       <div class="mdit-body mdit-loading mdit-hidden">
         <div class="mdit-loading-row">
           <div class="mdit-spinner"></div>
-          <span class="mdit-loading-text">Converting ${esc(file.name)}…</span>
+          <span class="mdit-loading-text">${loadingLabel}</span>
           <button type="button" class="mdit-cancel" title="Cancel">✕</button>
         </div>
       </div>
@@ -813,38 +895,33 @@ function buildOverlay(file) {
 
   const card = el.querySelector('.mdit-card');
 
-  // Skip button — insert the original file into the chat (same mechanism
-  // the Insert button uses after conversion), then remove the overlay.
+  // Skip button — insert the original file(s) into the chat, then remove overlay.
   el.querySelector('.mdit-skip').onclick = () => {
-    const file = pendingPasteFile || pendingDropFile;
-    if (file) {
+    const originals = getPendingOriginalFiles().length
+      ? getPendingOriginalFiles()
+      : files;
+    if (originals.length && interceptFilesEnabled) {
       isRedispatchingPaste = true;
       try {
-        attachOriginalFile(file);
+        attachOriginalFiles(originals);
       } finally {
         isRedispatchingPaste = false;
       }
     }
-    pendingPasteFile = null;
-    pendingPasteTarget = null;
-    pendingDropFile = null;
-    pendingDropTarget = null;
+    clearPendingFiles();
     removeOverlay();
   };
 
-  // Convert button — discard pending files, run conversion
+  // Convert button — discard pending interception state, run conversion
   el.querySelector('.mdit-convert').onclick = () => {
-    pendingPasteFile = null;
-    pendingPasteTarget = null;
-    pendingDropFile = null;
-    pendingDropTarget = null;
-    runConversion(file, card);
+    clearPendingFiles();
+    runConversion(files, card);
   };
 
   el.querySelector('.mdit-copy').onclick = () => doCopy(card);
   el.querySelector('.mdit-insert').onclick = () => doInsert(card);
-  el.querySelector('.mdit-save').onclick = () => doSave(file, card);
-  el.querySelector('.mdit-cancel').onclick = () => cancelConversion(card, file);
+  el.querySelector('.mdit-save').onclick = () => doSave(primary, card);
+  el.querySelector('.mdit-cancel').onclick = () => cancelConversion(card, files);
   el.querySelector('.mdit-retry').onclick = () => {
     hide(card.querySelector('.mdit-error'));
     show(card.querySelector('.mdit-prompt'), 'block');
@@ -870,19 +947,20 @@ function hide(el) {
  * Build the overlay and start conversion immediately (no prompt).
  * Used when auto-convert is enabled.
  */
-function startConversion(file) {
+function startConversion(filesOrFile) {
+  const files = toFileList(filesOrFile);
   // Save pending state (auto-convert callers already cleared it, but
   // this guards against any path that doesn't)
-  const savedPasteFile = pendingPasteFile;
+  const savedPasteFiles = pendingPasteFiles;
   const savedPasteTarget = pendingPasteTarget;
-  const savedDropFile = pendingDropFile;
+  const savedDropFiles = pendingDropFiles;
   const savedDropTarget = pendingDropTarget;
   removeOverlay();
-  pendingPasteFile = savedPasteFile;
+  pendingPasteFiles = savedPasteFiles;
   pendingPasteTarget = savedPasteTarget;
-  pendingDropFile = savedDropFile;
+  pendingDropFiles = savedDropFiles;
   pendingDropTarget = savedDropTarget;
-  const el = buildOverlay(file);
+  const el = buildOverlay(files);
   document.body.appendChild(el);
   applyThemeToOverlay();
   el.style.cssText = 'position:fixed!important;display:block!important;';
@@ -902,31 +980,30 @@ function startConversion(file) {
   el.style.right = `${margin}px`;
 
   // Start conversion directly (skips the prompt panel)
-  runConversion(file, card);
+  runConversion(files, card);
 }
 
-function cancelConversion(card, file) {
+function cancelConversion(card, filesOrFile) {
   if (activeConversion) {
     activeConversion.abort();
     activeConversion = null;
   }
 
-  // Same as Skip: if we intercepted the upload, paste the original file
+  // Same as Skip: if we intercepted the upload, paste the original file(s)
   // into the chat so the user still gets their attachment.
-  const original = file || pendingPasteFile || pendingDropFile;
-  if (original && interceptFilesEnabled) {
+  const originals = getPendingOriginalFiles().length
+    ? getPendingOriginalFiles()
+    : toFileList(filesOrFile);
+  if (originals.length && interceptFilesEnabled) {
     isRedispatchingPaste = true;
     try {
-      attachOriginalFile(original);
+      attachOriginalFiles(originals);
     } finally {
       isRedispatchingPaste = false;
     }
   }
 
-  pendingPasteFile = null;
-  pendingPasteTarget = null;
-  pendingDropFile = null;
-  pendingDropTarget = null;
+  clearPendingFiles();
   removeOverlay();
 }
 
@@ -934,7 +1011,9 @@ function isConversionCancelledError(err) {
   return err?.name === 'AbortError' || /cancelled|canceled/i.test(err?.message || '');
 }
 
-async function runConversion(file, card) {
+async function runConversion(filesOrFile, card) {
+  const files = toFileList(filesOrFile);
+  const primary = files[0];
   hide(card.querySelector('.mdit-prompt'));
   hide(card.querySelector('.mdit-error'));
   hide(card.querySelector('.mdit-result'));
@@ -957,15 +1036,23 @@ async function runConversion(file, card) {
 
   try {
     let result;
+    const convertOne = (file) => (
+      isFirefox()
+        ? convertViaBackground(file, ocrEnabled, {
+          signal: abortController.signal,
+          conversionId,
+        })
+        : convertFile(file, {
+          enableOCR: ocrEnabled,
+          signal: abortController.signal,
+        })
+    );
 
-    if (isFirefox()) {
-      result = await convertViaBackground(file, ocrEnabled, {
-        signal: abortController.signal,
-        conversionId,
-      });
+    if (files.length === 1) {
+      result = await convertOne(primary);
     } else {
-      result = await convertFile(file, {
-        enableOCR: ocrEnabled,
+      result = await convertFilesBatch(files, {
+        convertOne,
         signal: abortController.signal,
       });
     }
@@ -974,7 +1061,7 @@ async function runConversion(file, card) {
     if (activeConversion?.id !== conversionId) return;
 
     if (isZipArchive(result)) {
-      // ── Zip archive result: show sub-file selector ──
+      // ── Multi-file result (ZIP archive or batch paste/drop): sub-file selector ──
       currentZipResult = result;
       const successCount = result.subFiles.filter(f => f.success !== false).length;
 
@@ -982,7 +1069,7 @@ async function runConversion(file, card) {
       const firstValid = result.subFiles.find(f => f.success !== false) || result.subFiles[0];
       convertedContent = firstValid?.markdown || result.markdown;
       convertedFileName = firstValid?.fileName ||
-        file.name.replace(/\.zip$/i, '') + '.md';
+        (result.archiveName || primary.name).replace(/\.zip$/i, '') + '.md';
 
       hide(card.querySelector('.mdit-loading'));
       show(card.querySelector('.mdit-result'), 'block');
@@ -1012,8 +1099,8 @@ async function runConversion(file, card) {
       try {
         await sendMessageWithRetry({
           type: 'SAVE_CONVERTED',
-          fileName: file.name.replace(/\.zip$/i, '') + '.md',
-          sourceFileName: file.name,
+          fileName: convertedFileName,
+          sourceFileName: files.length === 1 ? primary.name : `${files.length} files`,
           markdown: result.markdown,
           sourceUrl: location.href,
           isArchive: true,
@@ -1028,13 +1115,13 @@ async function runConversion(file, card) {
           })),
         });
       } catch (err) {
-        console.error('[LLM Friendly] Failed to save zip archive to history:', err);
+        console.error('[LLM Friendly] Failed to save multi-file conversion to history:', err);
       }
     } else {
       // ── Single-file result ──
       const md = result;
       convertedContent = md;
-      convertedFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+      convertedFileName = primary.name.replace(/\.[^.]+$/, '') + '.md';
 
       // Hide zip list if visible
       const list = card.querySelector('#mdit-zip-list');
@@ -1055,8 +1142,8 @@ async function runConversion(file, card) {
       try {
         await sendMessageWithRetry({
           type: 'SAVE_CONVERTED',
-          fileName: file.name.replace(/\.[^.]+$/, '') + '.md',
-          sourceFileName: file.name,
+          fileName: primary.name.replace(/\.[^.]+$/, '') + '.md',
+          sourceFileName: primary.name,
           markdown: md,
           sourceUrl: location.href,
         });
@@ -1154,32 +1241,73 @@ function attachMdAsFile(content, fileName) {
 }
 
 /**
- * Insert the original file into the chat input via paste (same mechanism as
+ * Insert the original file(s) into the chat input via paste (same mechanism as
  * attachMdAsFile / the Insert button after conversion).  Only uses the paste
  * strategy — setting .files on a visible file input would trigger the host
  * site's own change handler and cause "already uploaded" errors (ChatGPT).
  */
-function attachOriginalFile(file) {
+function attachOriginalFiles(filesOrFile) {
+  const files = toFileList(filesOrFile);
+  if (files.length === 0) return false;
+
   if (isFirefox()) {
-    attachOriginalFileInPage(file).then(ok => {
+    attachOriginalFilesInPage(files).then(ok => {
       if (ok) {
-        console.log('[LLM Friendly] Original file attached via paste:', file.name);
+        console.log('[LLM Friendly] Original file(s) attached via paste:', files.map(f => f.name).join(', '));
       } else {
-        console.warn('[LLM Friendly] attachOriginalFile: could not attach', file.name);
+        console.warn('[LLM Friendly] attachOriginalFiles: could not attach', files.map(f => f.name).join(', '));
       }
     }).catch(err => {
-      console.warn('[LLM Friendly] attachOriginalFile failed:', err);
+      console.warn('[LLM Friendly] attachOriginalFiles failed:', err);
     });
     return true;
   }
 
-  const ok = attachOriginalFileInContentScript(file);
+  const ok = pasteFilesOntoChatInput(files);
   if (ok) {
-    console.log('[LLM Friendly] Original file attached via paste:', file.name);
+    console.log('[LLM Friendly] Original file(s) attached via paste:', files.map(f => f.name).join(', '));
   } else {
-    console.warn('[LLM Friendly] attachOriginalFile: no chat input found');
+    console.warn('[LLM Friendly] attachOriginalFiles: no chat input found');
   }
   return ok;
+}
+
+function attachOriginalFile(file) {
+  return attachOriginalFiles(file);
+}
+
+async function attachOriginalFilesInPage(files) {
+  if (files.length === 1) {
+    return attachOriginalFileInPage(files[0]);
+  }
+
+  const payloads = [];
+  for (const file of files) {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    payloads.push({
+      content: btoa(binary),
+      fileName: file.name,
+      mimeType: file.type || 'application/octet-stream',
+    });
+  }
+
+  if (await insertInMainWorld({
+    mode: 'multi-blob',
+    files: payloads,
+    selector: getChatInputSelector(),
+  })) {
+    return true;
+  }
+
+  // Fallback: paste one-by-one via wrapped constructors
+  for (const file of files) {
+    const ok = await attachOriginalFileInPage(file);
+    if (!ok) return false;
+  }
+  return true;
 }
 
 function doInsert(card) {
@@ -1325,10 +1453,7 @@ function removeOverlay() {
   convertedContent = null;
   convertedFileName = null;
   currentZipResult = null;
-  pendingPasteFile = null;
-  pendingPasteTarget = null;
-  pendingDropFile = null;
-  pendingDropTarget = null;
+  clearPendingFiles();
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
