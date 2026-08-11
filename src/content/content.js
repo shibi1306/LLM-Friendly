@@ -844,7 +844,7 @@ function buildOverlay(file) {
   el.querySelector('.mdit-copy').onclick = () => doCopy(card);
   el.querySelector('.mdit-insert').onclick = () => doInsert(card);
   el.querySelector('.mdit-save').onclick = () => doSave(file, card);
-  el.querySelector('.mdit-cancel').onclick = () => cancelConversion(card);
+  el.querySelector('.mdit-cancel').onclick = () => cancelConversion(card, file);
   el.querySelector('.mdit-retry').onclick = () => {
     hide(card.querySelector('.mdit-error'));
     show(card.querySelector('.mdit-prompt'), 'block');
@@ -905,22 +905,29 @@ function startConversion(file) {
   runConversion(file, card);
 }
 
-function cancelConversion(card) {
+function cancelConversion(card, file) {
   if (activeConversion) {
     activeConversion.abort();
     activeConversion = null;
   }
 
-  hide(card.querySelector('.mdit-loading'));
-  hide(card.querySelector('.mdit-result'));
-  hide(card.querySelector('.mdit-error'));
-
-  const prompt = card.querySelector('.mdit-prompt');
-  if (prompt) {
-    show(prompt, 'block');
-  } else {
-    removeOverlay();
+  // Same as Skip: if we intercepted the upload, paste the original file
+  // into the chat so the user still gets their attachment.
+  const original = file || pendingPasteFile || pendingDropFile;
+  if (original && interceptFilesEnabled) {
+    isRedispatchingPaste = true;
+    try {
+      attachOriginalFile(original);
+    } finally {
+      isRedispatchingPaste = false;
+    }
   }
+
+  pendingPasteFile = null;
+  pendingPasteTarget = null;
+  pendingDropFile = null;
+  pendingDropTarget = null;
+  removeOverlay();
 }
 
 function isConversionCancelledError(err) {

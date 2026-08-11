@@ -7,7 +7,8 @@ let creatingOffscreen = null;
 
 /**
  * Check if the native offscreen API is available (Chrome MV3+ only).
- * Do not treat a generic `chrome` alias (present in Firefox) as Chrome.
+ * Only present in the service worker / extension pages that declare it —
+ * NOT in content scripts. Do not use this to detect Firefox.
  */
 export function hasOffscreenAPI() {
   try {
@@ -19,9 +20,21 @@ export function hasOffscreenAPI() {
   }
 }
 
-/** True on Firefox MV2 (no chrome.offscreen). */
+/**
+ * True on Firefox. Uses the extension URL scheme so it works in content
+ * scripts, popups, and the background page alike.
+ * (chrome.offscreen is absent from Chrome content scripts, so it cannot
+ * be used for browser detection.)
+ */
 export function isFirefox() {
-  return !hasOffscreenAPI();
+  try {
+    const getURL = (typeof browser !== 'undefined' && browser.runtime?.getURL)
+      || (typeof chrome !== 'undefined' && chrome.runtime?.getURL);
+    if (!getURL) return false;
+    return getURL('').startsWith('moz-extension:');
+  } catch {
+    return false;
+  }
 }
 
 /**
