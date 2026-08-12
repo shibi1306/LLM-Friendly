@@ -17,6 +17,15 @@
     files = data.files.map(function (f) {
       return new File([f.markdown], f.fileName, { type: 'text/markdown' });
     });
+  } else if (data.mode === 'multi-blob' && Array.isArray(data.files)) {
+    files = data.files.map(function (f) {
+      const binary = atob(f.content);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new File([bytes], f.fileName || 'file', {
+        type: f.mimeType || 'application/octet-stream',
+      });
+    });
   } else if (data.mode === 'blob') {
     const binary = atob(data.content);
     const bytes = new Uint8Array(binary.length);

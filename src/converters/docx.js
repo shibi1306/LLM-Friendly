@@ -15,9 +15,15 @@ turndown.keep(['table', 'thead', 'tbody', 'tr', 'td', 'th']);
 export async function convertDOCX(file) {
   const arrayBuffer = await readFileArrayBuffer(file);
 
+  // Browser mammoth accepts `arrayBuffer`; the Node build only accepts `buffer`.
+  // Prefer Buffer when available so unit tests (and any Node tooling) work.
+  const mammothInput = typeof Buffer !== 'undefined'
+    ? { buffer: Buffer.from(new Uint8Array(arrayBuffer)) }
+    : { arrayBuffer };
+
   // Let mammoth produce data URLs normally.
   // augmentOfficeMarkdown will strip them and replace with inline OCR results.
-  const result = await mammoth.convertToHtml({ arrayBuffer });
+  const result = await mammoth.convertToHtml(mammothInput);
 
   const markdown = turndown.turndown(result.value);
   const title = file.name.replace(/\.[^.]+$/, '');

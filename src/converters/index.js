@@ -84,8 +84,100 @@ export function formatBytes(bytes) {
 }
 
 /**
- * Check whether a conversion result is a zip-archive multi-file result.
+ * Check whether a conversion result is a multi-file archive (ZIP or batch paste/drop).
  */
 export function isZipArchive(result) {
-  return result && typeof result === 'object' && result._type === 'zip-archive';
+  return result && typeof result === 'object'
+    && (result._type === 'zip-archive' || result._type === 'multi-file');
+}
+
+/**
+ * Convert several files and return a ZIP-shaped multi-file result so the
+ * overlay/popup can reuse the sub-file list + Insert All UI.
+ *
+ * @param {File[]} files
+ * @param {Object} [options]
+ * @param {(file: File) => Promise<string|Object>} [options.convertOne]
+ * @param {AbortSignal} [options.signal]
+ */
+export async function convertFilesBatch(files, options = {}) {
+  if (!files?.length) {
+    throw new Error('No files to convert');
+  }
+
+  if (files.length === 1) {
+    const convertOne = options.convertOne || ((f) => convertFile(f, options));
+    return convertOne(files[0]);
+  }
+
+  const convertOne = options.convertOne || ((f) => convertFile(f, options));
+  const subFiles = [];
+  const combinedParts = [`# ${files.length} files\n\n`];
+  const failures = [];
+
+  for (const file of files) {
+    if (options.signal?.aborted) {
+      const err = new Error('Conversion cancelled');
+      err.name = 'AbortError';
+      throw err;
+    }
+
+    try {
+      const result = await convertOne(file);
+
+      if (isZipArchive(result)) {
+        for (const sf of result.subFiles || []) {
+          if (sf.success === false) continue;
+          subFiles.push({
+            ...sf,
+            originalName: sf.originalName || `${file.name}/${sf.fileName}`,
+            success: true,
+          });
+          combinedParts.push(`## ${sf.originalName || sf.fileName}\n\n${sf.markdown}\n\n`);
+        }
+        continue;
+      }
+
+      if (typeof result !== 'string' || !result.trim()) {
+        throw new Error('Empty conversion result');
+      }
+
+      const mdFileName = file.name.replace(/\.[^.]+$/, '') + '.md';
+      const words = result.trim().split(/\s+/).filter(Boolean).length;
+      const entry = {
+        fileName: mdFileName,
+        originalName: file.name,
+        markdown: result,
+        wordCount: words,
+        charCount: result.length,
+        success: true,
+      };
+      subFiles.push(entry);
+      combinedParts.push(`## ${entry.originalName}\n\n${entry.markdown}\n\n`);
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      const reason = err?.message || 'Conversion failed';
+      console.warn(`[LLM Friendly] Skipping failed batch entry ${file.name}: ${reason}`);
+      failures.push(`${file.name}: ${reason}`);
+    }
+  }
+
+  if (subFiles.length === 0) {
+    throw new Error(
+      `None of the ${files.length} file(s) could be converted.` +
+      (failures[0] ? ` First error — ${failures[0]}` : '')
+    );
+  }
+
+  const totalWords = subFiles.reduce((s, f) => s + (f.wordCount || 0), 0);
+  const totalChars = subFiles.reduce((s, f) => s + (f.charCount || 0), 0);
+
+  return {
+    _type: 'multi-file',
+    archiveName: `${files.length}-files`,
+    subFiles,
+    markdown: combinedParts.join(''),
+    wordCount: totalWords,
+    charCount: totalChars,
+  };
 }
