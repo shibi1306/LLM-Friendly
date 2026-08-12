@@ -179,6 +179,8 @@ let currentTheme = 'system';
 let mutationObserver = null;
 let dragListenerAdded = false;
 let pasteListenerAdded = false;
+/** Set via storage `_e2e_hooks` so Playwright can simulate multi-file paste. */
+let e2eHooksEnabled = false;
 
 // Paste interception — store files+target so we can re-dispatch on skip
 let pendingPasteFiles = [];
@@ -295,6 +297,10 @@ async function init() {
   autoConvertEnabled = settings.autoConvert === true;
   interceptFilesEnabled = settings.interceptFiles !== false;
   ocrEnabled = settings.ocrEnabled !== false;
+  try {
+    const hookFlag = await browser.storage.local.get('_e2e_hooks');
+    e2eHooksEnabled = hookFlag._e2e_hooks === true;
+  } catch { /* ignore */ }
   console.log('[LLM Friendly] Site enabled:', currentSiteEnabled, 'Auto-convert:', autoConvertEnabled, 'Intercept files:', interceptFilesEnabled);
   if (!currentSiteEnabled) {
     console.log('[LLM Friendly] Extension disabled for this site');
@@ -311,7 +317,11 @@ async function init() {
 
   // Listen for settings changes via storage (no tabs permission needed)
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.settings) {
+    if (area !== 'local') return;
+    if (changes._e2e_hooks) {
+      e2eHooksEnabled = changes._e2e_hooks.newValue === true;
+    }
+    if (changes.settings) {
       console.log('[LLM Friendly] Settings updated via storage:', changes.settings.newValue);
       handleSettingsUpdate(changes.settings.newValue);
     }
@@ -669,39 +679,68 @@ function setupPasteDetection() {
     if (files.length === 0) return;
 
     console.log('[LLM Friendly] Files pasted:', files.map(f => f.name).join(', '));
+    handlePastedFiles(files, e, e.target || document.activeElement || document.body);
+  }, { capture: true });
 
-    if (interceptFilesEnabled) {
-      // Intercept mode: block the paste, offer to convert first
-      pendingPasteFiles = files;
-      pendingPasteTarget = e.target || document.activeElement || document.body;
-      e.preventDefault();
-      e.stopImmediatePropagation();
+  // E2E only: Chromium does not expose clipboardData on synthetic paste events
+  // to the content-script world. Tests set storage `_e2e_hooks` and postMessage
+  // file payloads so we exercise the same paste → prompt/convert path.
+  window.addEventListener('message', (ev) => {
+    if (!e2eHooksEnabled) return;
+    if (ev.source !== window || ev.data?.type !== 'LLM_FRIENDLY_E2E_PASTE') return;
+    if (!currentSiteEnabled) return;
 
-      if (autoConvertEnabled) {
-        clearPendingFiles();
-        startConversion(files);
-      } else {
-        showPromptFixed(files);
-      }
-    } else {
-      // Non-intercept mode: let the paste through, but still offer conversion
-      console.log('[LLM Friendly] Files pasted (intercept disabled). Optionally converting:', files.map(f => f.name).join(', '));
-      if (autoConvertEnabled) {
-        startConversion(files);
-      } else {
-        showPromptFixed(files);
+    const entries = Array.isArray(ev.data.files) ? ev.data.files : [];
+    const files = [];
+    for (const entry of entries) {
+      try {
+        const bin = Uint8Array.from(atob(entry.b64), c => c.charCodeAt(0));
+        const file = normalizeIncomingFile(new File([bin], entry.name, {
+          type: entry.type || 'application/octet-stream',
+        }));
+        if (file && isSupported(file.name)) files.push(file);
+      } catch (err) {
+        console.warn('[LLM Friendly] E2E paste entry failed:', err);
       }
     }
-  }, { capture: true });
+    const unique = uniquifyFileNames(files);
+    if (unique.length === 0) return;
+    console.log('[LLM Friendly] E2E paste:', unique.map(f => f.name).join(', '));
+    handlePastedFiles(unique, null, document.activeElement || document.body);
+  });
+
   pasteListenerAdded = true;
   console.log('[LLM Friendly] Paste detection enabled');
 }
 
 /**
- * Re-dispatch the stored file as a synthetic paste event so the page
- * can handle it normally (upload the file). Called when the user
- * clicks Skip or Close on the conversion prompt.
+ * Shared paste intercept path (real clipboard paste + E2E hook).
+ * @param {File[]} files
+ * @param {ClipboardEvent|null} e - real paste event to cancel when intercepting
+ * @param {EventTarget} target
  */
+function handlePastedFiles(files, e, target) {
+  if (interceptFilesEnabled) {
+    pendingPasteFiles = files;
+    pendingPasteTarget = target || document.body;
+    if (e) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+
+    if (autoConvertEnabled) {
+      clearPendingFiles();
+      startConversion(files);
+    } else {
+      showPromptFixed(files);
+    }
+  } else if (autoConvertEnabled) {
+    startConversion(files);
+  } else {
+    showPromptFixed(files);
+  }
+}
+
 // ── Overlay ──────────────────────────────────────────────────────────
 
 function showPrompt(filesOrFile, anchor) {
