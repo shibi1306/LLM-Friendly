@@ -95,6 +95,21 @@ npm run dev           # Chrome build, watches for changes
 npm run dev:firefox   # Firefox build, watches for changes
 ```
 
+### Tests
+
+Playwright covers converter unit tests and browser E2E flows (Chrome extension load + Firefox build checks).
+
+```bash
+npx playwright install chromium firefox   # once
+npm run test:unit       # PDF, DOCX, XLSX, PPTX, HTML, CSV, JSON, OCR mock, ZIP, Markdown
+npm run test:e2e:chrome # popup, Convert / Insert / Copy / Save, history, multi-file paste
+npm run test:e2e:firefox
+npm run test            # unit + e2e
+npm run test:all        # build Chrome & Firefox, then run all tests
+```
+
+Fixture samples live under `tests/fixtures/files/` (regenerate with `npm run test:fixtures` if needed).
+
 ---
 
 ## How to Use
@@ -162,7 +177,7 @@ You can also manage your conversion **history**, set the maximum number of items
 
 - **Safari extension** — adapt the build for Safari Web Extension and publish via the App Store.
 - **Service‑worker robustness** — improve handling of extension updates and context invalidation to reduce “Extension context invalidated” errors on Chromium.
-- **Automated tests** — add Jest / WebDriverIO tests for converters and UI.
+- **Broader E2E coverage** — expand Playwright coverage across more chat sites and edge cases.
 
 ---
 
